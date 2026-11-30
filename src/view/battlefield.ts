@@ -1,0 +1,607 @@
+import { Camera } from '@babylonjs/core/Cameras/camera';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import '@babylonjs/core/Culling/ray';
+import { Engine } from '@babylonjs/core/Engines/engine';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { Plane } from '@babylonjs/core/Maths/math.plane';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
+import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
+import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
+import { CreateLines, CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Scene } from '@babylonjs/core/scene';
+import { createBattlefieldArt } from '../art/battlefield';
+import { animateTowerAttack, animateUnitModel, createBuilderModel, createCreepModel, createShipModel, createSummonModel, createTowerModel, foldFlightWings } from '../art/units';
+import { bloodlust } from '../game/outland';
+import { checkpoints, entrance, shipPosition, type Point } from '../game/lane';
+import { TOWERS, isHumanTower, type RaceId } from '../game/towers';
+import { HZ, type CombatEvent, type DeathEvent, type Match, type TowerKind } from '../game/simulation';
+import { deathStyle } from '../art/deaths';
+import { CombatEffects, deathDuration } from './combatEffects';
+
+interface Input {
+  hover(p: Point | null): void;
+  placing(): boolean;
+  click(p: Point, tower: number | undefined, shift: boolean, sameType: boolean, builder: boolean): void;
+  box(ids: number[], add: boolean): void;
+  move(p: Point, creep: number | undefined): void;
+}
+interface Actor {
+  root: TransformNode; type: string; health?: Mesh; status?: ReturnType<typeof ring>;
+  attack?: { heading: number; tick: number };
+  hp?: number; hitAt?: number;
+}
+interface Corpse { root: TransformNode; meshes: ReturnType<TransformNode['getChildMeshes']> }
+const turnsToFire = (kind: TowerKind) => kind==='cannon' || kind==='siege-engine' || kind==='knight' || (!isHumanTower(kind) && !!TOWERS[kind].attack);
+const color = (hex: string) => Color3.FromHexString(hex);
+const vec = (p: Point, y = 0) => new Vector3(p.x, y, p.z);
+
+function paint(scene: Scene, name: string, hex: string, alpha = 1): StandardMaterial {
+  const m = new StandardMaterial(name, scene);
+  m.disableLighting = true;
+  m.emissiveColor = color(hex);
+  m.alpha = alpha;
+  m.backFaceCulling = false;
+  return m;
+}
+
+function ring(scene: Scene, name: string, radius: number, hex: string) {
+  const points = Array.from({ length: 97 }, (_, i) => new Vector3(
+    radius * Math.cos(i * Math.PI / 48), 0.095, radius * Math.sin(i * Math.PI / 48),
+  ));
+  const mesh = CreateLines(name, { points }, scene);
+  mesh.color = color(hex);
+  mesh.isPickable = false;
+  return mesh;
+}
+
+function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let until = 0.4;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 0.001) continue;
+    const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len;
+    for (; until < len; until += 1.8) {
+      const x = a.x + dx * until, z = a.z + dz * until;
+      const base = positions.length / 3;
+      for (const [forward, side] of [[-.32,-.31],[.08,-.31],[.39,0],[.08,.31],[-.32,.31],[.00,0]]) {
+        positions.push(x + dx * forward - dz * side, 0.085, z + dz * forward + dx * side);
+      }
+      for (const j of [0,1,5,1,2,5,2,3,5,3,4,5]) indices.push(base + j);
+    }
+    until -= len;
+  }
+  const mesh = new Mesh('creep route', scene);
+  const geometry = new VertexData();
+  geometry.positions = positions;
+  geometry.indices = indices;
+  geometry.applyToMesh(mesh);
+  mesh.material = material;
+  mesh.isPickable = false;
+  return mesh;
+}
+
+export class Battlefield {
+  readonly scene: Scene;
+  readonly engine: Engine;
+  readonly camera: FreeCamera;
+  private builder: TransformNode;
+  private readonly ship: TransformNode;
+  private readonly actors = new Map<number, Actor>();
+  private readonly effects: CombatEffects;
+  private readonly dying = new Map<DeathEvent,Corpse>();
+  private readonly grid: Mesh;
+  private readonly builderRing: Mesh;
+  private readonly selectionRings = new Map<number, Mesh>();
+  private readonly focus = new Vector3(0, 0, -2.5);
+  private readonly direction = new Vector3(51, 57, -25);
+  private readonly routePaint: StandardMaterial;
+  private readonly ghostPaint: StandardMaterial;
+  private readonly shadowPaint: StandardMaterial;
+  private readonly hpPaint: StandardMaterial;
+  private readonly heldPaint: StandardMaterial;
+  private readonly heldTiles = new Map<string, Mesh>();
+  private readonly gateTimber: StandardMaterial;
+  private readonly gateIron: StandardMaterial;
+  private readonly tile: Mesh;
+  private range: Mesh;
+  private airRange: Mesh;
+  private ghost?: TransformNode;
+  private ghostKind?: TowerKind;
+  private route?: Mesh;
+  private previousGame?: Match;
+  private revision = -1;
+  private airRoute = false;
+  private gate?: { root: TransformNode; doors: TransformNode[]; herald: TransformNode; start: number };
+  private scale = 1;
+  private readonly plane = new Plane(0, 1, 0, 0);
+  gridVisible = false;
+  routeVisible = true;
+
+  constructor(private canvas: HTMLCanvasElement, private input: Input) {
+    this.engine = new Engine(canvas, true, { stencil: true, powerPreference: 'high-performance' }, false);
+    this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.5));
+    this.scene = new Scene(this.engine);
+    const scene = this.scene;
+    scene.clearColor = new Color4(.13,.23,.28,1);
+    scene.skipPointerMovePicking = true;
+    this.camera = new FreeCamera('Commander', this.focus.add(this.direction), scene);
+    this.camera.mode = Camera.ORTHOGRAPHIC_CAMERA;
+    this.camera.minZ = .1;
+    this.camera.maxZ = 260;
+    scene.activeCamera = this.camera;
+    this.camera.setTarget(this.focus);
+    const sky = new HemisphericLight('Icecrown sky', new Vector3(0,1,0), scene);
+    sky.diffuse = color('#dbeaf1');
+    sky.groundColor = color('#7b909a');
+    sky.intensity = .79;
+    const sun = new DirectionalLight('Winter sun', new Vector3(.58,-.94,.32), scene);
+    sun.diffuse = color('#fff1d9');
+    sun.intensity = .73;
+    scene.fogMode = Scene.FOGMODE_LINEAR;
+    scene.fogColor = color('#7298a6');
+    scene.fogStart = 99;
+    scene.fogEnd = 175;
+    createBattlefieldArt(scene);
+
+    this.ship = createShipModel(scene);
+    this.ship.position.copyFrom(vec(shipPosition,-1.06));
+    this.ship.rotation.y = -1.13;
+    this.builderRing = ring(scene,'builder selection',.82,'#f5d794');
+    this.range = ring(scene,'weapon range',1,'#4a998e');
+    this.range.setEnabled(false);
+    this.airRange = ring(scene,'air weapon range',1,'#b99de4');
+    this.airRange.setEnabled(false);
+    const lines: Vector3[][] = [];
+    for (let x = -12; x <= 12; x++) lines.push([new Vector3(x,.03,-19), new Vector3(x,.03,19)]);
+    for (let z = -19; z <= 19; z++) lines.push([new Vector3(-12,.03,z), new Vector3(12,.03,z)]);
+    const grid = CreateLineSystem('building grid',{lines,useVertexAlpha:true},scene);
+    grid.color = color('#4b727c');
+    grid.alpha = .32;
+    grid.isPickable = false;
+    this.grid = grid;
+    this.routePaint = paint(scene,'route paint','#408984',.76);
+    this.ghostPaint = paint(scene,'blueprint foundation','#40c5a3',.46);
+    this.shadowPaint = paint(scene,'contact shadow','#21363b',.27);
+    this.hpPaint = paint(scene,'creep health','#62e4b3');
+    this.heldPaint = paint(scene,'reserved footprint','#b99258',.48);
+    this.gateTimber = paint(scene,'frostgate timbers','#78898b');
+    this.gateIron = paint(scene,'frostgate braces','#523c37');
+    this.effects = new CombatEffects(scene);
+    this.tile = CreateGround('placement footprint',{width:1.97,height:1.97},scene);
+    this.tile.material = this.ghostPaint;
+    this.tile.isPickable = false;
+    this.tile.setEnabled(false);
+    this.builder = this.makeBuilder('human');
+    this.connect();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+  }
+
+  private makeBuilder(race: RaceId) {
+    const model = createBuilderModel(this.scene,race);
+    for (const mesh of model.getChildMeshes()) mesh.metadata = {builder:true};
+    model.scaling.setAll(1.34);
+    this.contact(model,.85);
+    return model;
+  }
+
+  private contact(root: TransformNode, r: number) {
+    const shadow = CreateDisc('contact',{radius:r,tessellation:20},this.scene);
+    shadow.rotation.x = Math.PI / 2;
+    shadow.position.y = .04;
+    shadow.scaling.y = .77;
+    shadow.parent = root;
+    shadow.material = this.shadowPaint;
+    shadow.isPickable = false;
+  }
+
+  resize() {
+    this.engine.resize();
+    const aspect = this.canvas.clientWidth / Math.max(1,this.canvas.clientHeight);
+    const vertical = Math.max(29, 57 / aspect) / this.scale;
+    this.camera.orthoTop = vertical / 2;
+    this.camera.orthoBottom = -vertical / 2;
+    this.camera.orthoRight = vertical * aspect / 2;
+    this.camera.orthoLeft = -vertical * aspect / 2;
+    this.camera.position.copyFrom(this.focus.add(this.direction));
+    this.camera.setTarget(this.focus);
+    this.camera.getProjectionMatrix(true);
+  }
+
+  zoom(factor: number) { this.scale = Math.max(.76, Math.min(2.15,this.scale * factor)); this.resize(); }
+  soundPan(at: Point): number {
+    const view = this.camera.getViewMatrix().m;
+    const horizontal = (at.x-this.focus.x)*view[0] + (at.z-this.focus.z)*view[8];
+    return Math.max(-1,Math.min(1,horizontal/(this.camera.orthoRight || 1)));
+  }
+  home() { this.focus.set(0,0,-2.5); this.scale = 1; this.resize(); }
+  focusBuilder(game: Match) { this.focus.set(game.builder.x,0,game.builder.z); this.scale = 1.48; this.resize(); }
+  private ground(clientX: number, clientY: number): Point | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ray = this.scene.createPickingRay(clientX - rect.left,clientY - rect.top,Matrix.Identity(),this.camera);
+    const length = ray.intersectsPlane(this.plane);
+    if (length === null || length < 0) return null;
+    const p = ray.origin.add(ray.direction.scale(length));
+    return { x:p.x, z:p.z };
+  }
+
+  towersInRect(left = 0, top = 0, right = this.canvas.clientWidth, bottom = this.canvas.clientHeight) {
+    const matrix = this.camera.getViewMatrix().multiply(this.camera.getProjectionMatrix());
+    const viewport = this.camera.viewport.toGlobal(this.canvas.clientWidth, this.canvas.clientHeight);
+    const ids: number[] = [];
+    for (const [id, actor] of this.actors) {
+      if (!actor.type.startsWith('tower-') || actor.type.endsWith('-queued')) continue;
+      const {min, max} = actor.root.getHierarchyBoundingVectors();
+      let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+      for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) for (const z of [min.z,max.z]) {
+        const p = Vector3.Project(new Vector3(x,y,z), Matrix.IdentityReadOnly, matrix, viewport);
+        x1 = Math.min(x1,p.x); x2 = Math.max(x2,p.x);
+        y1 = Math.min(y1,p.y); y2 = Math.max(y2,p.y);
+      }
+      if (x2 >= left && x1 <= right && y2 >= top && y1 <= bottom) ids.push(id);
+    }
+    return ids;
+  }
+
+  private connect() {
+    const canvas = this.canvas;
+    const box = document.getElementById('selection-box')!;
+    let down: {x:number; y:number; button:number; moved:boolean; pan:boolean; at:Point | null} | undefined;
+    let lastClick: {id:number; x:number; y:number; time:number} | undefined;
+    canvas.addEventListener('contextmenu',e => e.preventDefault());
+    canvas.addEventListener('pointerdown', e => {
+      canvas.focus({preventScroll:true});
+      canvas.setPointerCapture(e.pointerId);
+      down = {x:e.clientX, y:e.clientY, button:e.button, moved:false, pan:e.button === 1 || e.pointerType === 'touch', at:this.ground(e.clientX,e.clientY)};
+    });
+    canvas.addEventListener('pointermove', e => {
+      const p = this.ground(e.clientX,e.clientY);
+      if (down && (down.moved || Math.hypot(e.clientX-down.x,e.clientY-down.y)>6)) {
+        down.moved = true;
+        lastClick = undefined;
+        if (down.pan && down.at && p) {
+          this.focus.x = Math.max(-15,Math.min(15,this.focus.x + down.at.x - p.x));
+          this.focus.z = Math.max(-19,Math.min(19,this.focus.z + down.at.z - p.z));
+          this.camera.position.copyFrom(this.focus.add(this.direction));
+          this.camera.setTarget(this.focus);
+        } else if (down.button === 0 && !this.input.placing()) {
+          const rect = canvas.getBoundingClientRect();
+          box.hidden = false;
+          Object.assign(box.style, {left:Math.min(e.clientX,down.x)-rect.left+'px', top:Math.min(e.clientY,down.y)-rect.top+'px',
+            width:Math.abs(e.clientX-down.x)+'px', height:Math.abs(e.clientY-down.y)+'px'});
+        }
+        this.input.hover(null);
+      } else this.input.hover(p);
+    });
+    canvas.addEventListener('pointerup', e => {
+      const drag = down;
+      down = undefined;
+      if (!drag) return;
+      const rect = canvas.getBoundingClientRect();
+      if (drag.moved) {
+        if (!box.hidden) {
+          this.input.box(this.towersInRect(Math.min(drag.x,e.clientX)-rect.left,Math.min(drag.y,e.clientY)-rect.top,
+            Math.max(drag.x,e.clientX)-rect.left,Math.max(drag.y,e.clientY)-rect.top), e.shiftKey);
+          box.hidden = true;
+        }
+        return;
+      }
+      const p = this.ground(e.clientX,e.clientY);
+      if (!p) return;
+      const picked = this.scene.pick(e.clientX-rect.left,e.clientY-rect.top,m =>
+        m.isPickable && (m.metadata?.towerId !== undefined || m.metadata?.creepId !== undefined || m.metadata?.builder));
+      const hit = picked?.pickedMesh?.metadata;
+      if (drag.button === 2) { lastClick = undefined; this.input.move(p,hit?.creepId); return; }
+      if (drag.button !== 0) return;
+      const towerId = hit?.towerId ?? (!hit && this.previousGame?.towers.find(t => t.work !== 'queued' && Math.abs(t.x-p.x)<1 && Math.abs(t.z-p.z)<1)?.id);
+      const plainClick = !e.shiftKey && !e.ctrlKey && !this.input.placing();
+      const double = plainClick && lastClick && lastClick.id === towerId && e.timeStamp-lastClick.time <= 450 && Math.hypot(e.clientX-lastClick.x,e.clientY-lastClick.y) <= 6;
+      lastClick = plainClick && !double && typeof towerId === 'number' ? {id:towerId,x:e.clientX,y:e.clientY,time:e.timeStamp} : undefined;
+      this.input.click(p,typeof towerId === 'number' ? towerId : undefined,e.shiftKey,e.ctrlKey || !!double,!!hit?.builder);
+    });
+    canvas.addEventListener('pointercancel', () => { down = undefined; box.hidden = true; lastClick = undefined; });
+    canvas.addEventListener('pointerleave',() => { if (!down) this.input.hover(null); });
+    canvas.addEventListener('wheel', e => { e.preventDefault(); this.zoom(e.deltaY < 0 ? 1.12 : 1/1.12); }, {passive:false});
+  }
+
+  setPreview(p: Point | null, kind: TowerKind | null, ok: boolean) {
+    const visible = !!p && !!kind;
+    this.tile.setEnabled(visible);
+    if (this.ghostKind !== (kind ?? undefined)) {
+      this.ghost?.dispose();
+      this.ghost = undefined;
+      this.ghostKind = kind ?? undefined;
+      if (kind) {
+        this.ghost = createTowerModel(this.scene, kind);
+        for (const mesh of this.ghost.getChildMeshes()) { mesh.visibility = .52; mesh.isPickable = false; }
+      }
+    }
+    this.ghost?.setEnabled(visible);
+    if (p && kind) {
+      this.ghostPaint.emissiveColor = color(ok ? '#46bf9a' : '#e45b58');
+      this.tile.position.copyFrom(vec(p,.1));
+      this.ghost?.position.copyFrom(vec(p,.12));
+    }
+  }
+
+  private actor(id: number, type: string, make: () => TransformNode) {
+    let actor = this.actors.get(id);
+    if (actor?.type !== type) {
+      actor?.root.dispose();
+      actor = {root:make(),type};
+      this.actors.set(id,actor);
+    }
+    return actor;
+  }
+
+  private pin(id: string, p: Vector3) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const pos = Vector3.Project(p,Matrix.Identity(),this.scene.getTransformMatrix(),this.camera.viewport.toGlobal(this.canvas.clientWidth,this.canvas.clientHeight));
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+    el.hidden = pos.x < 20 || pos.x > this.canvas.clientWidth-20 || pos.y < 32 || pos.y > this.canvas.clientHeight-30;
+  }
+
+  private renderGate(game: Match) {
+    if (game.wave.category !== 'boss') {
+      if (this.gate) { this.gate.root.dispose(); this.gate = undefined; }
+      return;
+    }
+    if (!this.gate) {
+      const root = new TransformNode('Archimonde at the frostgate',this.scene);
+      root.position.set(entrance.x,0,entrance.z+.5);
+      const doors = [-1,1].map(side => {
+        const hinge = new TransformNode('gate hinge',this.scene);
+        hinge.parent = root; hinge.position.x = side*1.8;
+        for (let i=0;i<4;i++) {
+          const timber = CreateBox('gate timber',{width:.36,height:2.55,depth:.18},this.scene);
+          timber.parent = hinge; timber.position.set(-side*(.19+i*.43),1.3,0);
+          timber.material = this.gateTimber; timber.isPickable = false;
+        }
+        for (const y of [.65,1.8]) {
+          const band = CreateBox('gate brace',{width:1.75,height:.12,depth:.26},this.scene);
+          band.parent = hinge; band.position.set(-side*.84,y,0); band.material = this.gateIron; band.isPickable = false;
+        }
+        return hinge;
+      });
+      const herald = createCreepModel(this.scene,'archimonde');
+      herald.parent = root; herald.position.z = 1.55; herald.rotation.y = Math.PI; herald.scaling.setAll(1.36);
+      for (const mesh of herald.getChildMeshes()) mesh.isPickable = false;
+      this.gate = {root,doors,herald,start:game.tick};
+    }
+    const {doors,herald,start} = this.gate;
+    const progress = game.phase === 'prepare' ? Math.min(1,Math.max(0,(game.tick-start)/HZ-1)/1.4) : 1;
+    doors.forEach((d,i) => { d.rotation.y = (i ? 1 : -1)*progress*1.65; d.rotation.x = progress*.42; });
+    herald.setEnabled(game.phase === 'prepare');
+    if (game.phase === 'prepare') animateUnitModel(herald,game.tick/HZ,progress < 1);
+  }
+
+  private beginDeath(event: DeathEvent) {
+    const actor=this.actors.get(event.id);
+    // A creature can spawn and die between two rendered frames at fast speed.
+    const root=actor?.root ?? createCreepModel(this.scene,event.kind);
+    this.actors.delete(event.id);
+    actor?.health?.dispose();
+    actor?.status?.dispose();
+    const meshes=root.getChildMeshes();
+    for (const mesh of meshes) { mesh.isPickable=false; mesh.metadata=null; }
+    this.dying.set(event,{root,meshes});
+  }
+
+  private animateDeaths(tick: number) {
+    for (const [e,{root,meshes}] of this.dying) {
+      const age=(tick-e.tick)/HZ, t=Math.min(1,age/deathDuration(e));
+      if (t>=1) { root.dispose(); this.dying.delete(e); continue; }
+      const style=deathStyle(e), side=e.id%2 ? -1 : 1;
+      const fade=Math.min(1,(1-t)/.35);
+      root.rotation.set(0,e.heading,0);
+      root.position.set(e.at.x,.04,e.at.z);
+      root.scaling.setAll(1.36);
+      if (style==='spirit') {
+        animateUnitModel(root,tick/HZ+e.id*.17);
+        root.position.y+=t*.98;
+        root.rotation.y+=side*t*2.4;
+        root.scaling.setAll(1.36*(1-t*t));
+      } else if (style==='flying') {
+        const fall=Math.min(1,t/.51), drift=1-(1-fall)**2;
+        root.position.x+=Math.sin(e.heading)*drift*.83;
+        root.position.z+=Math.cos(e.heading)*drift*.83;
+        root.position.y+=.94*(1-fall*fall)+.18*drift;
+        root.rotation.z=side*(.18+.98*drift);
+        root.rotation.x=.43*drift;
+        foldFlightWings(root,Math.min(1,t*3));
+      } else {
+        const boss=style==='boss', heavy=style==='construct';
+        const fall=Math.max(0,Math.min(1,(t-(boss ? .17 : .04))/(boss ? .39 : .48)));
+        const ease=fall*fall*(3-2*fall);
+        root.rotation.x=(boss ? -.99 : .93)*ease;
+        root.rotation.z=side*((heavy ? .86 : .58)*ease+.13*Math.sin(t*Math.PI*3)*(1-ease));
+        root.position.y+=(boss ? .57 : .20)*ease;
+      }
+      for (const mesh of meshes) mesh.visibility=fade;
+    }
+  }
+
+  get showingBossDeath() {
+    for (const e of this.dying.keys()) if (e.kind==='archimonde') return true;
+    return false;
+  }
+
+  render(game: Match, selected: readonly number[], visualTick = game.tick, events: readonly CombatEvent[] = []) {
+    if (this.previousGame !== game) {
+      if ((this.previousGame?.race ?? 'human') !== game.race) {
+        this.builder.dispose();
+        this.builder = this.makeBuilder(game.race);
+      }
+      for (const actor of this.actors.values()) actor.root.dispose();
+      this.actors.clear();
+      for (const corpse of this.dying.values()) corpse.root.dispose();
+      this.dying.clear();
+      this.effects.reset();
+      this.revision = -1;
+      this.previousGame = game;
+    }
+    if (this.revision !== game.routeRevision || this.airRoute !== game.wave.flying) {
+      this.route?.dispose();
+      this.airRoute = game.wave.flying;
+      const path = this.airRoute ? [entrance,...checkpoints] : game.routes.fullPath();
+      this.route = routeArrows(this.scene,path,this.routePaint);
+      const held = new Set<string>();
+      for (const p of game.heldFootprints) {
+        const key = `${p.x},${p.z}`;
+        held.add(key);
+        if (this.heldTiles.has(key)) continue;
+        const marker = CreateGround('sold tower footprint',{width:1.94,height:1.94},this.scene);
+        marker.position.copyFrom(vec(p,.08));
+        marker.material = this.heldPaint;
+        marker.isPickable = false;
+        this.heldTiles.set(key,marker);
+      }
+      for (const [key,marker] of this.heldTiles) if (!held.has(key)) { marker.dispose(); this.heldTiles.delete(key); }
+      this.revision = game.routeRevision;
+    }
+    this.route?.setEnabled(this.routeVisible);
+    this.renderGate(game);
+    this.grid.setEnabled(this.gridVisible || !!this.ghostKind);
+    const seconds = visualTick / HZ;
+    this.builder.position.set(game.builder.x,0,game.builder.z);
+    this.builder.rotation.y = game.builder.heading;
+    this.builderRing.position.set(game.builder.x,0,game.builder.z);
+    this.builderRing.setEnabled(selected.length === 0);
+    animateUnitModel(this.builder,seconds,game.builder.moving);
+    this.ship.rotation.z = Math.sin(seconds * .72) * .012;
+    const live = new Set<number>();
+    for (const t of game.towers) {
+      const draft = t.work === 'queued';
+      const kind = draft ? t.blueprint : t.kind;
+      const actor = this.actor(t.id, 'tower-' + kind + (draft ? '-queued' : ''), () => {
+        const model = createTowerModel(this.scene,kind);
+        for (const mesh of model.getChildMeshes()) { mesh.metadata = {towerId:t.id}; if (draft) mesh.visibility = .46; }
+        if (!draft) this.contact(model,1.23);
+        return model;
+      });
+      actor.root.position.set(t.x,0,t.z);
+      const bloodlustScale = game.tick < (t.bloodlustUntil ?? 0) ? bloodlust.size : 1;
+      const constructionHeight = t.work === 'building' ? .3 + .7 * (1 - t.remaining) : 1;
+      actor.root.scaling.set(bloodlustScale,bloodlustScale*constructionHeight,bloodlustScale);
+      if (!draft && (kind === 'juvenile-phoenix' || kind.startsWith('aviary-') || kind === 'dwarf-flying' ||
+        kind === 'galaxy-crow' || kind === 'galaxy-moonlight' || kind === 'galaxy-mist' ||
+        kind === 'outland-hatchling' || kind === 'outland-nether-drake' || kind === 'outland-magtheridon'))
+        animateUnitModel(actor.root,seconds+t.id*.17);
+      if (t.work==='ready' && turnsToFire(kind)) {
+        const target=game.creeps.find(c=>c.id===t.targetId);
+        if (target) {
+          actor.attack ??= {heading:0,tick:-Infinity};
+          actor.attack.heading=Math.atan2(target.x-t.x,target.z-t.z);
+        }
+      }
+      live.add(t.id);
+    }
+    for (const unit of game.summons) {
+      const actor = this.actor(unit.id,unit.kind,() => {
+        const model = createSummonModel(this.scene,unit.kind);
+        for (const mesh of model.getChildMeshes()) mesh.isPickable = false;
+        return model;
+      });
+      actor.root.position.set(unit.x,unit.kind === 'hawk' ? 1.1 : .02,unit.z);
+      actor.root.rotation.y = unit.heading;
+      animateUnitModel(actor.root,seconds+unit.id*.17,unit.moving);
+      live.add(unit.id);
+    }
+    for (const c of game.creeps) {
+      const actor = this.actor(c.id,c.kind,() => {
+        const model = createCreepModel(this.scene,c.kind);
+        for (const mesh of model.getChildMeshes()) { mesh.metadata = {creepId:c.id}; mesh.isPickable = true; }
+        model.scaling.setAll(1.36);
+        return model;
+      });
+      actor.root.position.set(c.x, game.wave.flying ? .95+.095*Math.sin(seconds*5.3+c.id) : .04, c.z);
+      actor.root.rotation.y = c.heading;
+      if (actor.hp!==undefined && c.hp<actor.hp) actor.hitAt=game.tick;
+      actor.hp=c.hp;
+      if (actor.hitAt!==undefined) {
+        const recoil=Math.min(1,(visualTick-actor.hitAt)/(.20*HZ));
+        actor.root.rotation.x=-Math.sin(recoil*Math.PI)*(1-recoil)*(c.kind==='archimonde' ? .10 : .26);
+        if (recoil>=1) actor.hitAt=undefined;
+      }
+      animateUnitModel(actor.root,seconds+c.id*.17,true);
+      const chilled = c.coldUntil > game.tick || c.frostUntil > game.tick;
+      const stunned = (c.stunUntil ?? 0) > game.tick;
+      const affected = chilled || stunned || !!c.acid || c.poison.length > 0;
+      if (affected && !actor.status) {
+        actor.status = ring(this.scene,'creep status',.51,'#9dde78');
+        actor.status.parent = actor.root;
+      }
+      if (actor.status) {
+        actor.status.setEnabled(affected);
+        actor.status.color.set(stunned ? 1 : .60,stunned ? .75 : chilled ? .87 : .91,chilled ? 1 : .35);
+      }
+      if (c.hp < c.maxHp) {
+        if (!actor.health) {
+          actor.health = CreatePlane('health',{width:.93,height:.10},this.scene);
+          actor.health.material = this.hpPaint;
+          actor.health.parent = actor.root;
+          actor.health.billboardMode = Mesh.BILLBOARDMODE_ALL;
+          actor.health.position.y = c.kind === 'archimonde' ? 3.55 : c.kind === 'wisp' ? 1.25 : 1.72;
+          actor.health.isPickable = false;
+        }
+        actor.health.scaling.x = Math.max(.03,c.hp/c.maxHp);
+      }
+      live.add(c.id);
+    }
+    for (const e of events) {
+      if (e.type==='death') this.beginDeath(e);
+      else if (e.type==='launch' && !e.shot.bounced?.length) {
+        const {kind,sourceId,from,to}=e.shot;
+        const actor=this.actors.get(sourceId);
+        if (actor && turnsToFire(kind) && actor.type==='tower-'+kind)
+          actor.attack={heading:Math.atan2(to.x-from.x,to.z-from.z),tick:e.tick};
+      }
+    }
+    for (const [id,a] of this.actors) {
+      if (!live.has(id)) { a.root.dispose(); this.actors.delete(id); }
+      else if (a.attack) animateTowerAttack(a.root,a.attack.heading,(visualTick-a.attack.tick)/HZ);
+    }
+    this.animateDeaths(visualTick);
+    this.effects.render(game,visualTick,events,this.dying.keys());
+    const members = new Set(selected);
+    for (const [id, marker] of this.selectionRings) if (!members.has(id)) {
+      marker.dispose(); this.selectionRings.delete(id);
+    }
+    for (const t of game.towers) if (members.has(t.id)) {
+      let marker = this.selectionRings.get(t.id);
+      if (!marker) {
+        marker = ring(this.scene,'tower selection',1.38,'#85fff2');
+        this.selectionRings.set(t.id,marker);
+      }
+      marker.position.set(t.x,0,t.z);
+    }
+    const selectedTower = game.towers.find(t => t.id === selected[0]);
+    const shown = this.tile.isEnabled() && this.ghostKind ? {p:this.tile.position,kind:this.ghostKind} :
+      selectedTower ? {p:selectedTower,kind:selectedTower.kind} : undefined;
+    const radius = shown ? (TOWERS[shown.kind].attack?.range ?? TOWERS[shown.kind].supportRange ?? 0) / 64 : 0;
+    this.range.setEnabled(radius > 0);
+    if (shown && radius) {
+      this.range.position.set(shown.p.x,0,shown.p.z);
+      this.range.scaling.set(radius,1,radius);
+    }
+    const airRadius = shown ? (TOWERS[shown.kind].secondaryAttack?.range ?? 0)/64 : 0;
+    this.airRange.setEnabled(airRadius > 0);
+    if (shown && airRadius) { this.airRange.position.set(shown.p.x,.015,shown.p.z); this.airRange.scaling.set(airRadius,1,airRadius); }
+    this.scene.render();
+    this.pin('entry-pin',vec(entrance,1.7));
+    this.pin('ship-pin',vec(shipPosition,2.95));
+  }
+}
