@@ -1,18 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { RACES, TOWERS } from '../../src/game/towers';
+import { startMatch } from './start-match';
 
-test('the Human catalog contains the quick builds, direct builds, and complete upgrade paths', async ({page}) => {
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
+test('all Human blueprints are offered in the bottom panel with their full placement prices', async ({page}) => {
+  await startMatch(page);
   const cards = page.locator('#catalog .blueprint');
-  await expect(cards).toHaveCount(4);
-  await page.getByRole('button',{name:/All 20 towers/}).click();
   await expect(cards).toHaveCount(20);
   const ids = await cards.evaluateAll(items=>items.map(item=>item.id));
   expect(new Set(ids).size).toBe(20);
-  await expect(page.locator('#card-base')).toContainText('Direct build');
-  await expect(page.locator('#card-knight')).toContainText('Direct build');
-  await expect(page.locator('#card-arrow')).toContainText('Via Base Tower');
+  const tray = await page.locator('.command-body').boundingBox();
+  const last = await cards.last().boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual(tray!.y + tray!.height + 1);
+  await expect(page.locator('#card-base')).toHaveAccessibleName(/Direct build/);
+  await expect(page.locator('#card-knight')).toHaveAccessibleName(/Direct build/);
+  await expect(page.locator('#card-arrow')).toHaveAccessibleName(/Via Base Tower/);
   await expect(page.locator('#card-lightning')).toHaveAccessibleName(/20 gold.*Via Base Tower → Arrow Tower/);
   await page.locator('#card-lightning').click();
   await expect(page.locator('#detail-path')).toHaveText('Base Tower → Arrow Tower → Lightning Tower · 20 gold total');
@@ -24,20 +25,17 @@ test('the Human catalog contains the quick builds, direct builds, and complete u
 test('the Orc Peon builds, upgrades and fights, and switching races protects a live match', async ({page}) => {
   const errors:string[] = [];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
-  const picker = page.getByRole('combobox',{name:'Race'});
-  await picker.selectOption('orc');
+  await startMatch(page,'orc');
+  const picker = page.getByRole('button',{name:'Change race',exact:true});
   await expect(page.locator('#builder-name')).toHaveText('Orc Peon');
   await expect(page.locator('#detail-title')).toHaveText('Orc Peon');
   await expect(page.locator('#gold')).toHaveText('150');
-  await expect(page.locator('#catalog .blueprint')).toHaveCount(4);
-  await page.getByRole('button',{name:/All 9 towers/}).click();
   await expect(page.locator('#catalog .blueprint')).toHaveCount(9);
   await expect(page.locator('#card-base')).toHaveCount(0);
   await expect(page.locator('#card-orc-berserker')).toHaveAccessibleName(/100 gold.*Via Headhunter/);
   const portraits = page.locator('#catalog img, #builder-portrait');
   await expect.poll(()=>portraits.evaluateAll(items=>items.every(item=>(item as HTMLImageElement).naturalWidth>0))).toBe(true);
+  await page.keyboard.press('b');
   await page.keyboard.press('w');
   await expect(page.locator('#detail-title')).toHaveText('Headhunter');
   await page.keyboard.press('Enter');
@@ -47,16 +45,19 @@ test('the Orc Peon builds, upgrades and fights, and switching races protects a l
   await expect(page.locator('#gold')).toHaveText('50');
   await expect(page.locator('#focus-portrait')).toHaveAttribute('src',/orc-berserker\.png/);
   await page.getByRole('button',{name:'Start wave',exact:true}).click();
-  await picker.selectOption('human');
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Start a new match?');
+  await picker.click();
+  const dialog = page.getByRole('dialog',{name:'Defend the Gray Lane'});
+  await dialog.getByRole('radio',{name:'Human Town Hall'}).check();
+  await expect(dialog).toContainText('Starting a new match replaces your current defense.');
   await dialog.getByRole('button',{name:'Keep playing'}).click();
-  await expect(picker).toHaveValue('orc');
+  await expect(page.locator('#builder-name')).toHaveText('Orc Peon');
   await expect(page.locator('#gold')).toHaveText('50');
   await expect.poll(async()=>Number(await page.locator('#gold').innerText()),{timeout:25_000}).toBeGreaterThan(50);
-  await picker.selectOption('human');
-  await dialog.getByRole('button',{name:'Start Human match'}).click();
-  await expect(picker).toHaveValue('human');
+  await picker.click();
+  await expect(dialog.getByRole('radio',{name:'Orc Stronghold'})).toBeChecked();
+  await dialog.getByRole('radio',{name:'Human Town Hall'}).check();
+  await dialog.getByRole('button',{name:'Start new match'}).click();
+  await expect(page.locator('#builder-name')).toHaveText('Human Builder');
   await expect(page.locator('#gold')).toHaveText('150');
   await expect(page.locator('#wave-number')).toHaveText('01');
   await expect(page.locator('#card-base')).toBeVisible();
@@ -65,7 +66,6 @@ test('the Orc Peon builds, upgrades and fights, and switching races protects a l
     await page.setViewportSize({width,height:844});
     await picker.scrollIntoViewIfNeeded();
     expect((await picker.boundingBox())!.y).toBeLessThan(250);
-    await page.getByRole('button',{name:/All 20 towers/}).click();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     await page.locator('#card-earth-fury').click();
     await expect(page.locator('#detail-title')).toHaveText('Earth-Fury');
@@ -79,19 +79,15 @@ for (const race of ['critters','gnoll','aviaries','outland','dwarves','goblins',
     const faction = RACES[race];
     const errors: string[] = [];
     page.on('pageerror',err => errors.push(err.message));
-    await page.goto('/');
-    await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
-    const picker = page.getByRole('combobox',{name:'Race'});
-    await picker.selectOption(race);
+    await startMatch(page,race);
     await expect(page.locator('#builder-name')).toHaveText(faction.builderName);
-    await expect(page.locator('#catalog .blueprint')).toHaveCount(4);
-    await page.keyboard.press('b');
     const cards = page.locator('#catalog .blueprint');
     await expect(cards).toHaveCount(faction.catalog.length);
     expect(await cards.evaluateAll(items => items.map(el => el.getAttribute('data-kind')))).toEqual(faction.catalog);
     const images = page.locator('#builder-portrait, #catalog img');
     await expect.poll(() => images.evaluateAll(items => items.every(el => (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
 
+    await page.keyboard.press('b');
     for (const id of faction.direct) {
       const tower = TOWERS[id];
       await expect(page.locator('#card-'+id)).toHaveAccessibleName(tower.name+', '+tower.cost+' gold blueprint, Direct build');
@@ -163,9 +159,10 @@ for (const race of ['critters','gnoll','aviaries','outland','dwarves','goblins',
     await page.getByRole('button',{name:'Change game speed'}).click({clickCount:2});
     await page.getByRole('button',{name:'Start wave',exact:true}).click();
     await expect.poll(() => page.locator('#gold').innerText().then(Number),{timeout:25_000}).toBeGreaterThan(gold);
-    await picker.selectOption(race === 'critters' ? 'gnoll' : 'critters');
+    await page.getByRole('button',{name:'Change race',exact:true}).click();
+    await page.getByRole('radio',{name:race === 'critters' ? RACES.gnoll.name : RACES.critters.name}).check();
     await page.getByRole('button',{name:'Keep playing'}).click();
-    await expect(picker).toHaveValue(race);
+    await expect(page.locator('#builder-name')).toHaveText(faction.builderName);
     expect(errors).toEqual([]);
   });
 }

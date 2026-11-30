@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startMatch } from './start-match';
 
 async function expectBattlefieldLayout(page: Page) {
   const viewport = page.viewportSize()!;
@@ -14,8 +15,7 @@ async function expectBattlefieldLayout(page: Page) {
 }
 
 test('the minimap pans the playing field and fits the lane without issuing a build order', async ({page}) => {
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout: 30_000});
+  await startMatch(page);
   await expectBattlefieldLayout(page);
   const entry = page.locator('#entry-pin');
   await expect(entry).toBeVisible();
@@ -23,6 +23,14 @@ test('the minimap pans the playing field and fits the lane without issuing a bui
   const homeX = await entryX();
   const map = page.locator('#minimap');
   const rect = (await map.boundingBox())!;
+  // During preparation only the builder changes the minimap after a ground order.
+  const mapImage = () => map.evaluate(canvas => (canvas as HTMLCanvasElement).toDataURL());
+  const beforeOrder = await mapImage();
+  const field = page.locator('#battle-canvas');
+  const size = (await field.boundingBox())!;
+  await field.click({button:'right',position:{x:size.width*.62,y:size.height*.55}});
+  await expect.poll(async () => (await mapImage()) !== beforeOrder).toBe(true);
+  await expect(page.locator('#toast')).toBeHidden();
   await page.locator('#card-base').click();
   await map.click({position: {x: rect.width * .6, y: rect.height * .25}});
   await expect.poll(entryX).toBeLessThan(homeX - 50);
@@ -39,8 +47,7 @@ test.describe('compact HUD', () => {
   test.use({hasTouch: true, isMobile: true});
 
   test('map tools, wave details and the full catalog stay reachable on a phone', async ({page}) => {
-    await page.goto('/');
-    await expect(page.locator('#loading')).toBeHidden({timeout: 30_000});
+    await startMatch(page);
     for (const width of [390, 320]) {
       await page.setViewportSize({width, height: 700});
       await expectBattlefieldLayout(page);
@@ -51,7 +58,7 @@ test.describe('compact HUD', () => {
       await page.getByRole('button', {name: 'Inspect wave 5, Wind Rider'}).tap();
       await expect(page.getByRole('dialog')).toContainText('Wind Rider');
       await page.getByRole('button', {name: 'Return to match'}).tap();
-      await page.getByRole('button', {name: /All 20 towers/}).tap();
+      await expect(page.locator('#catalog .blueprint')).toHaveCount(20);
       await expectBattlefieldLayout(page);
       await page.locator('#card-earth-fury').tap();
       await expect(page.locator('#detail-label')).toHaveText('Placing blueprint');

@@ -50,8 +50,8 @@
       <div class="builder-banner">
         <button id="select-builder" class="builder-frame" aria-label="Select Human Builder" title="Select Human Builder"><img id="builder-portrait" src="%BASE_URL%art/units/builder.png" alt=""></button>
         <div class="builder-info">
-          <div class="builder-line"><strong id="builder-name">Human Builder</strong><span id="builder-state">Ready</span></div>
-          <select id="race-select" aria-label="Race" title="Choose a race"></select>
+          <strong id="builder-name">Human Builder</strong>
+          <button id="change-race" title="Change race"><i class="ph ph-users-three" aria-hidden="true"></i> Change race</button>
         </div>
         <button id="builder-focus" class="small-icon" aria-label="Locate Human Builder" title="Locate Human Builder"><i class="ph ph-crosshair"></i></button>
       </div>
@@ -81,7 +81,7 @@
         </div>
       </section>
 
-      <section class="selection-panel" aria-labelledby="detail-title">
+      <section class="selection-panel" id="selection-panel" aria-labelledby="detail-title" hidden>
         <div class="portrait-frame"><img id="focus-portrait" src="%BASE_URL%art/units/builder.png" alt=""></div>
         <div class="unit-info">
           <div class="eyebrow" id="detail-label">Selected builder</div>
@@ -92,6 +92,24 @@
         </div>
       </section>
 
+      <section class="command-panel" aria-label="Tower commands">
+        <div class="command-card">
+          <div class="catalog-head">
+            <h2 id="catalog-title" class="panel-title">Human towers</h2>
+            <span id="builder-hint"></span>
+            <button id="build-menu" class="menu-toggle" aria-controls="catalog" hidden>Build towers <kbd>B</kbd></button>
+          </div>
+          <div class="command-body">
+            <div class="catalog" id="catalog" role="group" tabindex="-1" aria-labelledby="catalog-title"></div>
+            <button id="match-results" class="secondary" hidden>View match results</button>
+            <div id="companion-actions" hidden><strong>Summon companion</strong> <small id="companion-status"></small><div id="companion-buttons"></div></div>
+            <button id="bloodlust-toggle" aria-pressed="true" hidden>Bloodlust autocast on</button>
+          </div>
+          <div class="command-actions">
+            <button id="build-action" hidden></button><button id="upgrade-all" hidden></button><button id="sell-action" hidden></button>
+          </div>
+        </div>
+      </section>
       <section class="wave-forecast" aria-label="Wave forecast">
         <div class="forecast-head"><h2 class="panel-title">Wave forecast</h2>
           <button id="speed-button" title="Change game speed" aria-label="Change game speed"><i class="ph ph-fast-forward"></i><span>1×</span></button>
@@ -99,23 +117,6 @@
         <div id="wave-list" class="wave-list"></div>
         <button id="forecast-toggle" class="small-icon" aria-label="Wave forecast" title="Wave forecast" aria-controls="wave-list" aria-expanded="false"><i class="ph ph-flag-pennant"></i></button>
         <button id="start-wave" class="start-wave" title="Start wave (Space)"><i class="ph ph-play"></i><span>Start wave</span></button>
-      </section>
-
-      <section class="command-panel" aria-label="Tower commands">
-        <div class="command-card">
-          <div class="catalog-head">
-            <h2 id="catalog-title" class="panel-title">Quick build</h2>
-            <button id="build-menu" class="menu-toggle" aria-controls="catalog" aria-expanded="false"><span id="catalog-toggle-label">All towers</span><kbd id="catalog-toggle-key">B</kbd></button>
-          </div>
-          <div class="command-body">
-            <div class="catalog" id="catalog" aria-labelledby="catalog-title"></div>
-            <div id="companion-actions" hidden><strong>Summon companion</strong> <small id="companion-status"></small><div id="companion-buttons"></div></div>
-            <button id="bloodlust-toggle" aria-pressed="true" hidden>Bloodlust autocast on</button>
-            <div class="command-actions">
-              <button id="build-action"></button><button id="upgrade-all" hidden></button><button id="sell-action" hidden></button>
-            </div>
-          </div>
-        </div>
       </section>
     </footer>
   </main>
@@ -127,6 +128,38 @@
       <div id="dialog-content"></div>
       <div id="dialog-actions"></div>
     </div>
+  </dialog>
+  <dialog id="match-setup" aria-labelledby="setup-title" aria-describedby="setup-objective">
+    <form id="setup-form">
+      <div class="setup-scroll">
+        <header class="setup-banner">
+          <img class="setup-boss" src="%BASE_URL%art/units/archimonde.png" alt="">
+          <div class="setup-brand"><img src="%BASE_URL%crest.svg" alt=""> Wintermaulweb <span>Classic Normal</span></div>
+          <h2 id="setup-title" tabindex="-1" autofocus>Defend the Gray Lane</h2>
+          <p id="setup-objective">Enemies pass two checkpoints on their way to your ship. Place towers from the bottom panel on open ground to shape their route. Defeat Archimonde in the final wave.</p>
+          <div class="setup-resources" id="setup-resources"></div>
+        </header>
+        <div class="setup-roster">
+          <fieldset class="setup-choices">
+            <legend>Choose your race</legend>
+            <div id="race-options"></div>
+          </fieldset>
+          <section class="setup-preview" aria-labelledby="setup-race-name" aria-live="polite" aria-atomic="true">
+            <h3 id="setup-race-name"></h3>
+            <p id="setup-race-tip"></p>
+            <h4>Opening towers</h4>
+            <div id="setup-towers"></div>
+          </section>
+        </div>
+      </div>
+      <footer class="setup-footer">
+        <p id="setup-note" role="status">Preparing the battlefield…</p>
+        <div class="setup-actions">
+          <button id="setup-cancel" type="button" class="secondary" hidden>Keep playing</button>
+          <button id="setup-start" type="submit" class="primary" disabled><span>Start match</span><i class="ph ph-arrow-right" aria-hidden="true"></i></button>
+        </div>
+      </footer>
+    </form>
   </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>

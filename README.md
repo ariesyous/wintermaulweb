@@ -1,6 +1,6 @@
 # Wintermaulweb
 
-A single-player browser adaptation of the Gray lane in Warcraft Maul Reimagined Beta14.1. Choose **Human Town Hall** or **Orc Stronghold** on Classic Normal, maze through two checkpoints, and defend the ship across 35 waves. Kill Archimonde before he boards.
+A single-player browser adaptation of the Gray lane in Warcraft Maul Reimagined Beta14.1. Choose from ten races on Classic Normal, maze through two checkpoints, and defend the ship across 35 waves. Kill Archimonde before he boards.
 
 [Play Wintermaulweb in your browser](https://ariesyous.github.io/wintermaulweb/). A desktop browser with WebGL and hardware acceleration is recommended.
 
@@ -15,16 +15,16 @@ npm run dev
 
 Open the local URL printed by Vite. A desktop browser with WebGL and hardware acceleration is recommended. The game serves its models, interface fonts, and scenery locally.
 
-Gray starts with **150 gold and 100 ship lives**. Choose your race beside the builder portrait in the upper left. Switching races with a defense in progress asks you to confirm a fresh match.
+The opening screen introduces Gray Lane and lets you compare all ten races and their opening towers. Choose a race and press **Start match** to begin with **150 gold, 100 ship lives, and 90 seconds to build**. During play, **Change race** beside the builder portrait pauses the match while you browse. Choose **Keep playing** to resume your defense or **Start new match** to begin again.
 
-**Quick build** shows four shortcuts into your race’s catalog. Open **All 20 towers** for Humans or **All 9 towers** for Orcs to see every option and its full placement price. For example, placing a Human Lightning Tower costs 20 gold for Base → Arrow → Lightning. An existing Arrow Tower can take that same upgrade for 10 gold.
+Select the builder to see every tower for your race in the bottom panel. Each card shows its full placement price. For example, placing a Human Lightning Tower costs 20 gold for Base → Arrow → Lightning. An existing Arrow Tower can take that same upgrade for 10 gold. On smaller screens, scroll within the tower list.
 
 The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 50 gold and become Berserkers for another 50. The later roster includes the Barrelmaster, Tauren, Tauren Chieftain, Rexxar, Rokhan, and Warchief Thrall. Selecting Rexxar opens his three companion commands. Rokhan leaves Serpent Wards on impact, and Thrall’s barrage can trigger Forked Lightning.
 
 | Action | Control |
 | --- | --- |
-| Choose a quick build | **1–4**. Humans have Base, Arrow, Cannon, and Arcane. Orcs have Grunt, Headhunter, Barrelmaster, and Tauren |
-| Open the full tower catalog | **B** or **All towers**. Original direct-build keys are **Q W E R / A S D F** for both races, plus **Z X** for Humans |
+| Choose a tower by number | **1–4**. Humans have Base, Arrow, Cannon, and Arcane. Orcs have Grunt, Headhunter, Barrelmaster, and Tauren |
+| Return to the builder’s tower list | **B** or **Build towers** on a selected tower. Press **B** followed by a tower’s direct-build letter to arm it |
 | Upgrade a selected tower | Click its upgrade card and **Upgrade**, or use the letter on the card |
 | Place or repeat a blueprint | Click the ground, or hold **Shift** while clicking |
 | Place using the keyboard | Choose a blueprint, move it with **arrow keys**, then press **Enter** |
@@ -32,7 +32,7 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Adjust the group | **Shift-click** a tower, or **left-drag** a selection box |
 | Upgrade or sell within a group | **Upgrade** affects one eligible tower. **Upgrade all** shows the count and full price. **Sell** affects the focused tower |
 | Order focus fire | Right-click an enemy with towers selected. Cold and Venom follow their own targeting rules |
-| Move the builder | Select the builder or its portrait, then right-click the ground. On a touchscreen, touch and hold the destination |
+| Move the builder | Select the builder or its portrait, then right-click the ground. On a touchscreen, touch and hold the destination. Four green arrows mark the order on the ground |
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
 | Cancel placement | **Escape** or right-click |
 | Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll or use the minimap's zoom buttons. With the minimap focused, arrow keys pan and **Home** fits the lane |
@@ -52,7 +52,7 @@ npm run build
 npm run preview
 ```
 
-The tests cover all 29 construction paths, selection and group spending, weapon effects, summons and auras, air targeting, checkpoint connectivity, and both boss outcomes. Both races have winning replays that use normal income. The Human build uses Venom, Frost, and Phoenixes. The Orc build opens with spear throwers and barrels, then sells the opening defense before wave 11 to pay for Rokhan and a new maze. [Repeatable build orders](tests/winning-orders.ts)
+The tests cover tower construction paths, selection and group spending, weapon effects, summons and auras, air targeting, checkpoint connectivity, and both boss outcomes. Winning replays use normal income. The Human build uses Venom, Frost, and Phoenixes. The Orc build opens with spear throwers and barrels, then sells the opening defense before wave 11 to pay for Rokhan and a new maze. [Repeatable build orders](tests/winning-orders.ts)
 
 Install Chromium once, then run the browser tests against the production build.
 

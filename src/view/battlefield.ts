@@ -91,6 +91,31 @@ function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
   return mesh;
 }
 
+function groundOrderMarker(scene: Scene) {
+  const positions: number[] = [], indices: number[] = [], colors: number[] = [];
+  const face = color('#75e953'), edge = color('#125b35');
+  for (const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1]]) {
+    const base = positions.length / 3;
+    // Each chevron points back toward the order position in the ground plane.
+    for (const [radius,side,shade] of [
+      [.43,0,face], [.97,-.43,face], [1.32,-.43,edge],
+      [.80,0,edge], [1.32,.43,edge], [.97,.43,face],
+    ] as const) {
+      positions.push(dx*radius - dz*side, 0, dz*radius + dx*side);
+      colors.push(shade.r,shade.g,shade.b,1);
+    }
+    for (const n of [0,1,2,0,2,3,0,3,4,0,4,5]) indices.push(base+n);
+  }
+  const mesh = new Mesh('builder order arrows',scene);
+  const geometry = new VertexData();
+  geometry.positions = positions; geometry.indices = indices; geometry.colors = colors;
+  geometry.applyToMesh(mesh);
+  mesh.material = paint(scene,'order highlight','#ffffff');
+  mesh.isPickable = false;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
 export class Battlefield {
   readonly scene: Scene;
   readonly engine: Engine;
@@ -102,6 +127,8 @@ export class Battlefield {
   private readonly dying = new Map<DeathEvent,Corpse>();
   private readonly grid: Mesh;
   private readonly builderRing: Mesh;
+  private readonly orderMarker: Mesh;
+  private orderTime = 0;
   private readonly selectionRings = new Map<number, Mesh>();
   private readonly focus = new Vector3(0, 0, -2.5);
   private readonly direction = new Vector3(51, 57, -25);
@@ -160,6 +187,7 @@ export class Battlefield {
     this.ship.position.copyFrom(vec(shipPosition,-1.06));
     this.ship.rotation.y = -1.13;
     this.builderRing = ring(scene,'builder selection',.82,'#f5d794');
+    this.orderMarker = groundOrderMarker(scene);
     this.range = ring(scene,'weapon range',1,'#4a998e');
     this.range.setEnabled(false);
     this.airRange = ring(scene,'air weapon range',1,'#b99de4');
@@ -250,6 +278,11 @@ export class Battlefield {
   }
   home() { this.focus.set(0,0,-2.5); this.scale = 1; this.resize(); }
   focusBuilder(game: Match) { this.focus.set(game.builder.x,0,game.builder.z); this.scale = 1.48; this.resize(); }
+  markGround(at: Point) {
+    this.orderTime = performance.now();
+    this.orderMarker.position.set(at.x,.14,at.z);
+    this.orderMarker.setEnabled(true);
+  }
   private ground(clientX: number, clientY: number): Point | null {
     const rect = this.canvas.getBoundingClientRect();
     return this.groundAt(clientX - rect.left, clientY - rect.top);
@@ -475,6 +508,7 @@ export class Battlefield {
       for (const corpse of this.dying.values()) corpse.root.dispose();
       this.dying.clear();
       this.effects.reset();
+      this.orderMarker.setEnabled(false);
       this.revision = -1;
       this.previousGame = game;
     }
@@ -506,6 +540,12 @@ export class Battlefield {
     this.builder.rotation.y = game.builder.heading;
     this.builderRing.position.set(game.builder.x,0,game.builder.z);
     this.builderRing.setEnabled(selected.length === 0);
+    if (this.orderMarker.isEnabled()) {
+      const progress = Math.min(1,(performance.now()-this.orderTime)/600);
+      this.orderMarker.scaling.setAll(.24 + 1.14*(1-progress)**2);
+      this.orderMarker.visibility = Math.min(1,(1-progress)*4);
+      this.orderMarker.setEnabled(progress < 1 && !game.ended);
+    }
     animateUnitModel(this.builder,seconds,game.builder.moving);
     this.ship.rotation.z = Math.sin(seconds * .72) * .012;
     const live = new Set<number>();

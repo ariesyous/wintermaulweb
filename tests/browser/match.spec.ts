@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startMatch } from './start-match';
 
 async function openLane(page: Page) {
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
+  await startMatch(page);
   await expect(page.locator('#gold')).toHaveText('150');
   await expect(page.locator('#lives')).toHaveText('100');
 }
@@ -47,7 +47,7 @@ test('inspect, build, upgrade, sell, lose two undefended waves, and restart', as
   await page.getByRole('button',{name:'Sell · 10'}).click();
   await expect(page.locator('#gold')).toHaveText('150');
   await field.click({button:'right'});
-  await expect(page.getByRole('status')).toHaveText('Builder moving.');
+  await expect(page.getByRole('status')).not.toHaveText('Builder moving.');
   await fastPlay(page);
   await page.locator('#start-wave').click();
   await expect(page.locator('#wave-number')).toHaveText('02',{timeout:35_000});
@@ -55,7 +55,18 @@ test('inspect, build, upgrade, sell, lose two undefended waves, and restart', as
   await expect(page.locator('#gold')).toHaveText('184');
   await page.locator('#start-wave').click();
   await expect(page.getByRole('dialog')).toContainText('Ship overrun',{timeout:35_000});
+  await page.getByRole('button',{name:'View battlefield'}).click();
+  await expect(page.locator('#catalog-title')).toHaveText('Ship overrun');
+  await expect(page.locator('#catalog .blueprint')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Play again'})).toBeVisible();
+  await field.click({button:'right'});
+  await expect(page.getByRole('dialog')).toContainText('Ship overrun');
   await page.getByRole('dialog').getByRole('button',{name:'Play again'}).click();
+  const intro = page.getByRole('dialog',{name:'Defend the Gray Lane'});
+  await expect(intro.getByRole('radio',{name:'Human Town Hall'})).toBeChecked();
+  await intro.getByRole('radio',{name:'Orc Stronghold'}).check();
+  await intro.getByRole('button',{name:'Start match',exact:true}).click();
+  await expect(page.locator('#builder-name')).toHaveText('Orc Peon');
   await expect(page.locator('#gold')).toHaveText('150');
   await expect(page.locator('#lives')).toHaveText('100');
   await expect(page.locator('#wave-number')).toHaveText('01');
@@ -69,7 +80,7 @@ test('a Human defense advances past Wind Riders to the midgame forecast', async 
   }
   await expect(page.locator('#gold')).toHaveText('0');
   await fastPlay(page);
-  await expect(page.locator('#builder-state')).toHaveText('Ready',{timeout:30_000});
+  await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:30_000});
   const start = page.getByRole('button',{name:'Start wave',exact:true});
   if (await start.isVisible()) await start.click();
   await expect(page.locator('#wave-number')).toHaveText('06',{timeout:130_000});
@@ -95,9 +106,9 @@ test('double-click selects every visible matching tower and keeps group spending
   for (const z of [-4,0,4]) for (const x of [-6,-3,0,3,6,9]) await placeAt(page,'1',x,z);
   await placeAt(page,'3',3,-10);
   await placeAt(page,'1',-11,-16);
-  await page.keyboard.press('Escape');
   await fastPlay(page);
-  await expect(page.locator('#builder-state')).toHaveText('Ready',{timeout:40_000});
+  await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:40_000});
+  await page.keyboard.press('Escape');
   for (let i=0;i<5;i++) await page.getByRole('button',{name:'Zoom in'}).click();
   const p = await towerPosition(page,-3,0,2.15);
   await page.mouse.dblclick(p.x,p.y);

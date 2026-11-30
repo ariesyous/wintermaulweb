@@ -1,7 +1,7 @@
 import './style.css';
 import { CombatAudio } from './audio/combatAudio';
 import { Match, HZ, blueprintCost, type CombatEvent, type TowerKind } from './game/simulation';
-import { WAVES } from './game/reference';
+import { CLASSIC, WAVES } from './game/reference';
 import { RACES, TOWERS, buildPath, type RaceId } from './game/towers';
 import { allies, companionKeys, type Companion } from './game/orcs';
 import { type Point } from './game/lane';
@@ -20,7 +20,7 @@ const towerName = (kind: TowerKind) => TOWERS[kind].name;
 const builderMoveHint = () => matchMedia('(pointer: coarse)').matches ? 'Touch and hold open ground to move.' : 'Right-click open ground to move.';
 const openingNotes: Record<RaceId, readonly string[]> = {
   human: [
-    'Wisps follow the maze on foot. A cheap wall can give your armed towers another shot.',
+    'Use Base Towers to shape a bend. Place an Arrow Tower on the inside so it can fire as Wisps approach and turn.',
     'Clockwerks wear heavy armor. Arcane bolts deal double damage against it.',
     'Acolytes have medium armor. Give your towers more time by extending their route.',
     'Militia have light armor and high health. Arrow Towers deal double damage to light armor.',
@@ -95,9 +95,9 @@ let game = new Match();
 let board: Battlefield | undefined;
 let chosen: TowerKind = 'base';
 let armed: TowerKind | null = null;
-let buildMenu = false;
 const selection = new TowerSelection();
 let cursor: Point | null = null;
+let matchStarted = false;
 let paused = false;
 let speed = 1;
 let sound = false;
@@ -110,17 +110,20 @@ let lastNotice = 0, lastEnd = false, toastEnd = 0, lastFrame = 0, accumulator = 
 let endedAt: number | undefined;
 const dialog = el<HTMLDialogElement>('dialog');
 const canvas = el<HTMLCanvasElement>('battle-canvas');
-const raceSelect = el<HTMLSelectElement>('race-select');
-for (const [id,faction] of Object.entries(RACES)) raceSelect.add(new Option(faction.name,id));
-
-function catalogSections() {
-  const {quick,direct,catalog} = game.faction;
-  return [
-    {title:'Quick build',towers:quick},
-    {title:'Other direct builds',towers:direct.filter(kind=>!quick.includes(kind))},
-    {title:'Advanced upgrades',towers:catalog.filter(kind=>!quick.includes(kind) && !direct.includes(kind))},
-  ];
-}
+const setup = el<HTMLDialogElement>('match-setup');
+const setupForm = el<HTMLFormElement>('setup-form');
+const setupStart = el<HTMLButtonElement>('setup-start');
+const preparationNote = `Your ${CLASSIC.firstBuildSeconds}-second build timer starts when you enter the lane.`;
+el('setup-resources').innerHTML = [
+  ['flag-pennant', WAVES.length+' waves'], ['coins', CLASSIC.startingGold+' starting gold'], ['shield-plus', CLASSIC.startingLives+' ship lives'],
+].map(([symbol,label]) => `<span>${icon(symbol)}${label}</span>`).join('');
+el('race-options').innerHTML = Object.entries(RACES).map(([id,race]) => `
+  <label class="race-option">
+    <input type="radio" name="race" value="${id}" aria-label="${race.name}" aria-describedby="specialty-${id}">
+    <img src="${asset(race.portrait)}" alt="">
+    <span><strong>${race.name}</strong><small id="specialty-${id}">${race.specialty}</small></span>
+  </label>`).join('');
+const setupRaces = setupForm.elements.namedItem('race') as RadioNodeList;
 
 function chime(type: 'build' | 'start' | 'leak' | 'click') {
   if (sound && audioContext?.state==='running') audioMix?.chime(type);
@@ -158,7 +161,7 @@ function refreshPreview() {
 function arm(kind: TowerKind) {
   if (game.ended) { showEnd(); return; }
   if (!game.faction.catalog.includes(kind)) return;
-  chosen = kind; armed = kind; buildMenu = false; selection.replace([]);
+  chosen = kind; armed = kind; selection.replace([]);
   if (!cursor) cursor = {x:3,z:0};
   canvas.focus({preventScroll:true});
   redraw();
@@ -182,20 +185,25 @@ function place(p: Point, repeat: boolean) {
   redraw();
 }
 
-function cancelPlacement() {
-  armed = null; buildMenu = false; selection.replace([]); cursor = null; chosen = game.faction.quick[0]; redraw();
+function cancelPlacement(nextCursor: Point | null = null) {
+  armed = null; selection.replace([]); cursor = nextCursor; chosen = game.faction.quick[0]; redraw();
 }
 
-function openBuildMenu() {
-  if (game.ended) return;
-  selection.replace([]); armed = null; chosen = game.faction.quick[0]; buildMenu = true; redraw();
-  el('build-menu').focus({preventScroll:true});
+function selectBuilder() {
+  if (game.ended) { showEnd(); return; }
+  cancelPlacement();
+  board?.markGround(game.builder);
+}
+
+function focusCatalog() {
+  if (game.ended) { showEnd(); return; }
+  cancelPlacement(cursor);
+  el('catalog').focus({preventScroll:true});
 }
 
 function commandCard() {
-  if (buildMenu) return game.faction.catalog;
   const members = selection.members(game.towers);
-  if (!members.length) return game.faction.quick;
+  if (!members.length) return game.faction.catalog;
   return [...new Set(members.filter(t => t.work === 'ready').flatMap(t => TOWERS[t.kind].upgrades))];
 }
 
@@ -217,15 +225,17 @@ function catalogButton(kind: TowerKind, upgrade: boolean) {
   const cost = upgrade ? TOWERS[kind].cost : blueprintCost(kind);
   const quick = game.faction.quick.indexOf(kind);
   const nativeKey = TOWERS[kind].hotkey;
-  const key = upgrade ? nativeKey : quick>=0 ? String(quick+1) : game.faction.direct.includes(kind) ? nativeKey : '';
+  const directKey = game.faction.direct.includes(kind) ? 'B '+nativeKey : '';
+  const key = upgrade ? nativeKey : quick>=0 ? String(quick+1) : directKey;
   const name = towerName(kind);
   const path = buildPath(kind).slice(0,-1).map(towerName);
   const origin = path.length ? 'Via '+path.join(' → ') : 'Direct build';
-  const shortcut = buildMenu && quick>=0 && game.faction.direct.includes(kind) ? key+' / '+nativeKey : key;
+  const label = name+', '+cost+' gold '+(upgrade ? 'upgrade' : 'blueprint, '+origin);
+  const shortcut = !upgrade && quick>=0 && directKey ? key+' / '+directKey : key;
   return `<button class="blueprint ${game.gold<cost?'unaffordable':''}" id="card-${kind}" data-kind="${kind}"
-    aria-pressed="${kind===chosen && (armed!==null || upgrade)}" title="${name} · ${cost} gold${shortcut?' ('+shortcut+')':''}" aria-label="${name}, ${cost} gold ${upgrade?'upgrade':'blueprint'}${buildMenu?', '+origin:''}">
-    ${shortcut?`<span class="hotkey">${shortcut}</span>`:''}<span class="price">${icon('coins')}<span class="cost">${upgrade?'+':''}${cost}</span></span>
-    <img src="${asset(kind)}" alt=""><strong>${name}</strong>${buildMenu?`<small>${origin}</small>`:''}</button>`;
+    aria-pressed="${kind===chosen && (armed!==null || upgrade)}" title="${label}${shortcut?' ('+shortcut+')':''}" aria-label="${label}">
+    <img src="${asset(kind)}" alt=""><strong>${name}</strong>
+    <span class="price">${icon('coins')}${upgrade?'+':''}${cost}</span>${key?`<kbd class="hotkey">${key}</kbd>`:''}</button>`;
 }
 
 function refreshDetails() {
@@ -234,7 +244,7 @@ function refreshDetails() {
   const rexxar = t?.kind === 'orc-rexxar' && t.work === 'ready' ? t : undefined;
   const recharge = Math.max(0,Math.ceil(((rexxar?.summonReadyAt ?? 0)-game.tick)/HZ));
   const bloodlust = Math.max(0,Math.ceil(((t?.bloodlustUntil ?? 0)-game.tick)/HZ));
-  const key = [game.race,chosen,armed,buildMenu,...members.map(t => t.id+'-'+t.kind+'-'+t.work),game.gold,game.phase,recharge,bloodlust,t?.bloodlustDisabled].join('/');
+  const key = [game.race,chosen,armed,...members.map(t => t.id+'-'+t.kind+'-'+t.work),game.gold,game.phase,recharge,bloodlust,t?.bloodlustDisabled].join('/');
   if (key === detailKey) return;
   detailKey = key;
   const eligible = eligibleUpgrades();
@@ -243,7 +253,7 @@ function refreshDetails() {
   const portrait = el<HTMLImageElement>('focus-portrait');
   const portraitId = t?.kind ?? armed ?? game.faction.portrait;
   if (portrait.getAttribute('src') !== asset(portraitId)) portrait.src = asset(portraitId);
-  portrait.parentElement!.classList.toggle('builder', builderSelected);
+  el('selection-panel').hidden = builderSelected;
   portrait.alt = t ? 'Focused '+towerName(t.kind) : armed ? towerName(armed) : game.faction.builderName;
   el('select-builder').setAttribute('aria-pressed', String(builderSelected));
   const group = el('selected-group');
@@ -255,35 +265,30 @@ function refreshDetails() {
   }
   const cards = commandCard();
   const autocast = el<HTMLButtonElement>('bloodlust-toggle');
-  autocast.hidden = t?.kind !== 'outland-warlock' || t.work !== 'ready';
+  autocast.hidden = game.ended || t?.kind !== 'outland-warlock' || t.work !== 'ready';
   if (t && !autocast.hidden) {
     autocast.setAttribute('aria-pressed',String(!t.bloodlustDisabled));
     autocast.textContent = 'Bloodlust autocast '+(t.bloodlustDisabled ? 'off' : 'on');
     autocast.disabled = game.ended;
   }
   const summons = el('companion-actions');
-  summons.hidden = !rexxar;
+  summons.hidden = game.ended || !rexxar;
   if (rexxar) {
     text('companion-status',recharge ? 'Mana ready in '+recharge+'s' : '50 mana · 30s duration');
     el('companion-buttons').innerHTML = (Object.keys(companionKeys) as Companion[]).map(kind =>
       `<button data-summon="${kind}" ${recharge||game.ended?'disabled':''}>${allies[kind].name} <kbd>${companionKeys[kind]}</kbd></button>`).join('');
   }
-  let catalogTitle = 'Quick build';
-  if (buildMenu) catalogTitle = game.faction.shortName+' tower catalog';
+  let catalogTitle = game.faction.shortName+' towers';
+  if (game.ended) catalogTitle = endTitle();
   else if (t) catalogTitle = cards.length ? 'Tower upgrades' : 'Tower commands';
   text('catalog-title', catalogTitle);
   const catalog = el('catalog');
-  if (catalog.classList.contains('full-card') !== buildMenu) catalog.parentElement!.scrollTop = 0;
-  catalog.classList.toggle('full-card',buildMenu);
-  catalog.closest('.command')?.classList.toggle('browsing-towers',buildMenu);
-  el('build-menu').setAttribute('aria-expanded',String(buildMenu));
-  text('catalog-toggle-label',buildMenu?'Quick view':'All '+game.faction.catalog.length+' towers');
-  text('catalog-toggle-key',buildMenu?'Esc':'B');
-  const priceNote = game.faction.direct.length < game.faction.catalog.length ? 'Prices include all required stages.' : 'Choose a blueprint by clicking it or pressing its letter.';
-  const markup = buildMenu
-    ? '<p class="catalog-note">'+priceNote+'</p>'+catalogSections().filter(section=>section.towers.length).map(section =>
-      `<section class="tower-section"><h4>${section.title}</h4>${section.towers.map(kind=>catalogButton(kind,false)).join('')}</section>`).join('')
-    : cards.map(kind=>catalogButton(kind,!!t)).join('');
+  catalog.hidden = game.ended || !cards.length;
+  el('match-results').hidden = !game.ended;
+  el('build-menu').hidden = !t || game.ended;
+  el('builder-hint').hidden = !builderSelected || game.ended;
+  if (builderSelected) text('builder-hint',builderMoveHint());
+  const markup = game.ended ? '' : cards.map(kind=>catalogButton(kind,!!t)).join('');
   if (markup !== renderedCatalog) {
     const focusedCard = document.activeElement?.closest('#catalog button');
     catalog.innerHTML = markup;
@@ -315,15 +320,15 @@ function refreshDetails() {
   const actionText = upgrading ? `Upgrade · ${TOWERS[chosen].cost} gold` : armed ? 'Cancel placement' :
     isWorking ? workLabels[t.work] : t ? 'Place another' : 'Place tower';
   action.innerHTML = `${icon(armed?'x':'hammer')} <span>${actionText}</span>`;
-  action.hidden = builderSelected;
+  action.hidden = builderSelected || game.ended;
   action.disabled = game.ended || (!!isWorking && !upgrading) || (upgrading && game.gold < TOWERS[chosen].cost);
   const batch = el<HTMLButtonElement>('upgrade-all');
-  batch.hidden = !upgrading || members.length < 2;
+  batch.hidden = game.ended || !upgrading || members.length < 2;
   const total = eligible.length * TOWERS[chosen].cost;
   batch.textContent = `Upgrade all ${eligible.length} to ${towerName(chosen)} · ${total} gold`;
   batch.disabled = game.ended || game.gold < total;
   const sell = el<HTMLButtonElement>('sell-action');
-  sell.hidden = !t;
+  sell.hidden = game.ended || !t;
   sell.disabled = game.ended;
   if (t) sell.innerHTML = `${icon('coins')} Sell · ${game.refund(t)}`;
   el('field-hint').hidden = !armed;
@@ -331,11 +336,10 @@ function refreshDetails() {
 }
 
 function refreshHUD() {
-  const working = game.towers.some(t => t.work === 'building' || t.work === 'queued');
-  const key = [game.gold, game.lives, game.waveIndex, game.phase, game.secondsLeft, game.spawned, game.creeps.length, working,game.builder.moving,paused,speed].join('/');
+  const key = [game.gold, game.lives, game.waveIndex, game.phase, game.secondsLeft, game.spawned, game.creeps.length, paused,speed].join('/');
   if (key !== hudKey) {
     hudKey = key;
-    raceSelect.value = game.race;
+    el('change-race').title = 'Change race · '+game.faction.name;
     const builderName = game.faction.builderName;
     text('builder-name',builderName);
     const image = el<HTMLImageElement>('builder-portrait');
@@ -346,7 +350,6 @@ function refreshHUD() {
     el('builder-focus').title = 'Locate '+builderName;
     text('gold',String(game.gold)); text('lives',String(game.lives)); text('wave-number',digits(game.waveIndex+1));
     text('lumber',String(game.lumber)); el('lumber-resource').hidden = game.lumber === 0;
-    text('builder-state',working ? 'Building' : game.builder.moving ? 'Moving' : 'Ready');
     text('phase-name',paused ? 'Paused' : ({prepare:'Build phase',wave:game.wave.flying?'Air wave':'In combat',complete:'Lane held',defeat:'Defeated'} as const)[game.phase]);
     text('phase-clock',game.phase === 'prepare' ? clock(game.secondsLeft) : game.phase === 'wave' ? `${game.wave.count - game.spawned + game.creeps.length} left` : `${game.kills} kills`);
     el('phase-name').parentElement!.classList.toggle('combat',game.phase === 'wave');
@@ -355,6 +358,7 @@ function refreshHUD() {
     el('pause-button').setAttribute('aria-label',paused?'Resume match':'Pause match');
     const start = el<HTMLButtonElement>('start-wave');
     start.disabled = game.phase === 'wave';
+    start.title = game.ended ? 'Play again' : game.phase === 'wave' ? 'Wave active' : 'Start wave (Space)';
     start.innerHTML = `${icon(game.ended?'arrow-counter-clockwise':game.phase==='wave'?'sword':'play')}<span>${game.ended?'Play again':game.phase==='wave'?'Wave active':'Start wave'}</span>`;
     const first = Math.min(game.waveIndex,WAVES.length-5);
     const forecast = el('wave-list');
@@ -382,7 +386,7 @@ function refreshHUD() {
 
 function startWave() {
   setForecast(false);
-  if (game.ended) { restart(); return; }
+  if (game.ended) { openMatchSetup(); return; }
   const result = game.startWave();
   if (result.ok) { chime('start'); redraw(); }
 }
@@ -416,9 +420,9 @@ function showGuide() {
   const buildTip = hasUpgrades ? 'Select a finished tower to upgrade it for the next stage’s cost.' : openingNotes[game.race][0];
   showDialog('Classic Maul · '+game.faction.name,'Field guide',`
     <p>Defend the ship through 35 waves. Ground enemies must pass both checkpoints. Wind Riders introduce air attacks on wave five. Archimonde ends the run if he boards alive.</p>
-    <p>Quick build shows four shortcuts. Open <strong>All ${game.faction.catalog.length} towers</strong> to place any tower in your race’s catalog. ${buildTip}</p>
+    <p>Choose any of the ${game.faction.catalog.length} ${game.faction.shortName} towers in the bottom panel. Each blueprint shows its full placement price. ${buildTip}</p>
     <div class="guide-controls">
-      <div><span>All towers / quick build</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>
+      <div><span>Focus tower list / build shortcuts</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>
       <div><span>Select matching visible towers</span><kbd>Double-click / Ctrl-click</kbd></div><div><span>Add or remove a tower</span><kbd>Shift + click</kbd></div>
       <div><span>Box select / pan</span><kbd>Left-drag / middle-drag</kbd></div>
       <div><span>Move the camera on the minimap</span><kbd>Click or drag</kbd></div>
@@ -453,34 +457,65 @@ function pause() {
   if (game.ended) { showEnd(); return; }
   if (dialog.open) { closeDialog(); return; }
   showDialog('Gray Lane','Match paused',`<p>Wave ${game.waveIndex+1} of ${WAVES.length} · ${game.lives} ship lives · ${game.gold} gold</p>`,[
-    {label:'Resume match',fn:closeDialog},{label:'Restart match',fn:restart,secondary:true},
+    {label:'Resume match',fn:closeDialog},{label:'Restart match',fn:openMatchSetup,secondary:true},
   ]);
 }
+function endTitle() { return game.phase === 'complete' ? 'The lane held' : 'Ship overrun'; }
 function showEnd() {
   const win = game.phase === 'complete';
-  showDialog('Gray Lane · Classic Maul',win?'The lane held':'Ship overrun',`
+  showDialog('Gray Lane · Classic Maul',endTitle(),`
     <p>${win?'Archimonde has fallen. The ship can sail.':game.bossBoarded?'Archimonde boarded the ship. The Gray defense has fallen.':'The ship has lost its last life. A longer maze gives your towers more time to fire.'}</p>
     <div class="dialog-stats"><div><span>Waves cleared</span><strong>${game.clearedWaves} / ${WAVES.length}</strong></div>
     <div><span>Creeps defeated</span><strong>${game.kills}</strong></div><div><span>Ship lives</span><strong>${game.lives}</strong></div></div>`,
-    [{label:'Play again',fn:restart},{label:'View battlefield',fn:closeDialog,secondary:true}]);
+    [{label:'Play again',fn:openMatchSetup},{label:'View battlefield',fn:closeDialog,secondary:true}]);
 }
-function restart() { resetMatch(game.race); }
 function resetMatch(race: RaceId) {
   audioMix?.silence();
   setForecast(false);
-  game = new Match(undefined,race); selection.replace([]); chosen = game.faction.quick[0]; armed = null; buildMenu = false; cursor = null; lastNotice = 0;
+  setMapTools(false);
+  game = new Match(undefined,race); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
   lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(); closeDialog();
 }
 
-raceSelect.addEventListener('change',() => {
-  const race = raceSelect.value as RaceId;
-  if (!Object.hasOwn(RACES,race) || race === game.race) return;
-  if (game.towers.length || game.waveIndex || game.phase !== 'prepare') {
-    raceSelect.value = game.race;
-    showDialog('Race selection','Start a new match?',`<p>Switching to ${RACES[race].name} starts wave one with 150 gold and replaces your current defense.</p>`,[
-      {label:'Keep playing',fn:closeDialog},{label:'Start '+RACES[race].shortName+' match',fn:()=>resetMatch(race),secondary:true},
-    ]);
-  } else resetMatch(race);
+function previewSetupRace() {
+  const race = setupRaces.value as RaceId;
+  const faction = RACES[race];
+  text('setup-race-name',faction.name);
+  text('setup-race-tip',openingNotes[race][0]);
+  el('setup-towers').innerHTML = faction.quick.slice(0,2).map(kind =>
+    `<div><img src="${asset(kind)}" alt=""><strong>${towerName(kind)}</strong><small>${icon('coins')}${blueprintCost(kind)} gold</small></div>`).join('');
+}
+
+function openMatchSetup() {
+  setupRaces.value = game.race;
+  previewSetupRace();
+  const replacing = matchStarted && !game.ended;
+  el('setup-cancel').hidden = !matchStarted;
+  text('setup-cancel',dialog.open ? 'Back' : game.ended ? 'View battlefield' : 'Keep playing');
+  setupStart.querySelector('span')!.textContent = replacing ? 'Start new match' : 'Start match';
+  if (!setupStart.disabled) text('setup-note',replacing ? 'Starting a new match replaces your current defense.' : preparationNote);
+  audioMix?.silence();
+  setup.showModal();
+  setup.querySelector<HTMLElement>('.setup-scroll')!.scrollTop = 0;
+}
+
+function cancelMatchSetup() {
+  if (!matchStarted) return;
+  setup.close();
+  lastFrame = performance.now();
+}
+
+button('change-race',openMatchSetup);
+button('setup-cancel',cancelMatchSetup);
+setup.addEventListener('cancel',e => { e.preventDefault(); cancelMatchSetup(); });
+setupForm.addEventListener('change',previewSetupRace);
+setupForm.addEventListener('submit',e => {
+  e.preventDefault();
+  if (!setup.open || setupStart.disabled) return;
+  const race = setupRaces.value as RaceId;
+  setup.close();
+  matchStarted = true;
+  resetMatch(race);
   canvas.focus({preventScroll:true});
 });
 
@@ -500,7 +535,8 @@ el('catalog').addEventListener('click', e => {
   const kind = (e.target as Element).closest<HTMLButtonElement>('button')?.dataset.kind as TowerKind | undefined;
   if (kind) choose(kind);
 });
-button('build-menu',() => buildMenu ? cancelPlacement() : openBuildMenu());
+button('build-menu',focusCatalog);
+button('match-results',showEnd);
 button('bloodlust-toggle',() => {
   const t = currentTower();
   if (t) { game.toggleBloodlust(t.id); redraw(); }
@@ -523,10 +559,6 @@ document.addEventListener('pointerdown', event => {
   if (!(event.target instanceof Element)) return;
   if (!event.target.closest('.wave-forecast') && el('forecast-toggle').getAttribute('aria-expanded') === 'true') setForecast(false);
   if (!event.target.closest('.map-panel') && mapToolsToggle.getAttribute('aria-expanded') === 'true') setMapTools(false);
-  if (buildMenu && !event.target.closest('.command-panel')) {
-    buildMenu = false;
-    redraw();
-  }
 });
 button('build-action',() => actOnBlueprint());
 button('upgrade-all',() => actOnBlueprint(true));
@@ -561,28 +593,29 @@ button('sound-button',async () => {
   }
 });
 button('speed-button',() => { speed = speed===1?2:speed===2?4:1; redraw(); });
-button('select-builder',cancelPlacement);
-button('builder-focus',() => { cancelPlacement(); board?.focusBuilder(game); toast(builderMoveHint()); });
+button('select-builder',selectBuilder);
+button('builder-focus',() => { board?.focusBuilder(game); selectBuilder(); });
 button('grid-button',() => {if (board) el('grid-button').setAttribute('aria-pressed',String(board.gridVisible = !board.gridVisible));});
 button('route-button',() => {if (board) el('route-button').setAttribute('aria-pressed',String(board.routeVisible = !board.routeVisible));});
 button('zoom-in',() => board?.zoom(1.2)); button('zoom-out',() => board?.zoom(1/1.2)); button('reset-view',() => board?.home());
 window.addEventListener('keydown',e => {
-  if (e.target instanceof HTMLSelectElement || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
+  if (setup.open || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (dialog.open) { if (e.key.toLowerCase()==='p') closeDialog(); return; }
   const key = e.key.toLowerCase();
   if (e.target instanceof HTMLButtonElement && (key === 'enter' || key === ' ')) return;
-  const hotkeyCard = buildMenu ? game.faction.direct : selection.ids.length ? commandCard() : [];
+  const catalogFocused = !selection.ids.length && el('catalog').contains(document.activeElement);
+  const hotkeyCard = catalogFocused ? game.faction.direct : selection.ids.length ? commandCard() : [];
   const command = hotkeyCard.find(kind=>TOWERS[kind].hotkey.toLowerCase()===key);
   if (key >= '1' && key <= '4' && key.length === 1) { e.preventDefault(); choose(game.faction.quick[Number(key)-1]); }
-  else if (key === 'escape') { setForecast(false); setMapTools(false); cancelPlacement(); }
-  else if (key === 'b') { e.preventDefault(); openBuildMenu(); }
+  else if (key === 'escape') { setForecast(false); setMapTools(false); cancelPlacement(); canvas.focus({preventScroll:true}); }
+  else if (key === 'b') { e.preventDefault(); focusCatalog(); }
   else if (currentTower()?.kind === 'orc-rexxar' && Object.values(companionKeys).includes(key.toUpperCase())) {
     e.preventDefault();
     summon((Object.keys(companionKeys) as Companion[]).find(kind=>companionKeys[kind]===key.toUpperCase())!);
   }
   else if (command) {
     e.preventDefault();
-    if (buildMenu) arm(command);
+    if (catalogFocused) arm(command);
     else { chosen = command; actOnBlueprint(); }
   }
   else if (key === 'p') pause();
@@ -602,6 +635,7 @@ window.addEventListener('keydown',e => {
 });
 
 async function launch() {
+  openMatchSetup();
   refreshHUD();
   try {
     const { Battlefield } = await import('./view/battlefield');
@@ -610,8 +644,7 @@ async function launch() {
       placing: () => armed !== null,
       click(p,id,shift,sameType,builder) {
         if (armed) { place(p,shift); return; }
-        buildMenu = false;
-        if (builder) { cancelPlacement(); return; }
+        if (builder) { selectBuilder(); return; }
         const t = game.towers.find(t => t.id === id && t.work !== 'queued');
         if (t && sameType) selection.sameType(t,game.towers,board!.towersInRect());
         else if (t && shift) selection.toggle(t.id);
@@ -619,17 +652,23 @@ async function launch() {
         chosen = currentTower()?.kind ?? game.faction.quick[0];
         redraw();
       },
-      box(ids,add) { buildMenu = false; selection.replace(add ? [...selection.ids,...ids] : ids); chosen = currentTower()?.kind ?? game.faction.quick[0]; redraw(); },
+      box(ids,add) { selection.replace(add ? [...selection.ids,...ids] : ids); chosen = currentTower()?.kind ?? game.faction.quick[0]; redraw(); },
       move(p,creep) {
+        if (game.ended) { showEnd(); return; }
         if (armed) { cancelPlacement(); return; }
         if (selection.ids.length) {
           if (creep !== undefined) { const result = game.focusFire(selection.ids,creep); toast(result.text,!result.ok); }
-        } else if (game.moveBuilder(p).ok) toast('Builder moving.');
+        } else {
+          const {destination} = game.moveBuilder(p);
+          if (destination) board?.markGround(destination);
+        }
       },
     });
     await board.scene.whenReadyAsync();
     const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;
+    setupStart.disabled = false;
+    text('setup-note',preparationNote);
     redraw();
     lastFrame = performance.now();
     const view = board;
@@ -639,7 +678,7 @@ async function launch() {
     view.engine.runRenderLoop(() => {
       const now = performance.now();
       combat.length = 0;
-      if (!paused && !game.ended && !document.hidden) {
+      if (!setup.open && !paused && !game.ended && !document.hidden) {
         accumulator += Math.min((now-lastFrame)/1000,.25) * speed;
         const oldLives = game.lives;
         while (accumulator >= 1/HZ) { game.step(reportCombat); accumulator -= 1/HZ; }
@@ -658,7 +697,7 @@ async function launch() {
       const visualTick = game.tick + (endedAt === undefined ? accumulator : (now-endedAt)/1000)*HZ;
       if (sound && audioContext?.state==='running') audioMix?.combat(combat,visualTick,speed,soundPan);
       view.render(game,selection.ids,visualTick,combat);
-      if (game.ended && !lastEnd && !view.showingBossDeath) { lastEnd = true; armed = null; refreshPreview(); showEnd(); }
+      if (game.ended && !lastEnd && !setup.open && !view.showingBossDeath) { lastEnd = true; armed = null; refreshPreview(); showEnd(); }
     });
     document.addEventListener('visibilitychange',() => {
       lastFrame = performance.now(); accumulator = 0;
@@ -667,7 +706,10 @@ async function launch() {
     });
   } catch (err) {
     console.error(err);
-    el('loading').innerHTML = `${icon('warning-circle')}<span>3D rendering could not start. Enable hardware acceleration and reload.</span>`;
+    const message = '3D rendering could not start. Enable hardware acceleration and reload.';
+    text('setup-note',message);
+    setupStart.disabled = true;
+    el('loading').innerHTML = `${icon('warning-circle')}<span>${message}</span>`;
     el<HTMLButtonElement>('start-wave').disabled = true;
   }
 }

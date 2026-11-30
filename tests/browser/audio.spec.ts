@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { startMatch } from './start-match';
 import { readFileSync } from 'node:fs';
 
 const recordingCount=Object.keys(JSON.parse(readFileSync(new URL('../../scripts/combat-prompts.json',import.meta.url),'utf8'))).length;
@@ -35,8 +36,7 @@ test('the speaker enables distinct live combat cues, and pause and mute cut off 
       return start.apply(this,args);
     };
   });
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
+  await startMatch(page);
   await expect(page.getByRole('button',{name:'Enable sound'})).toHaveAttribute('aria-pressed','false');
   await page.evaluate(() => {
     const canvas = document.getElementById('battle-canvas')!;
@@ -53,7 +53,7 @@ test('the speaker enables distinct live combat cues, and pause and mute cut off 
     }
   });
   await expect(page.locator('#gold')).toHaveText('110');
-  await expect(page.locator('#builder-state')).toHaveText('Ready',{timeout:25_000});
+  await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:25_000});
   expect(await page.evaluate(()=>window.soundAudit.played.length)).toBe(0);
   await page.getByRole('button',{name:'Enable sound'}).click();
   await expect.poll(()=>page.evaluate(()=>window.soundAudit.loaded.length)).toBe(recordingCount);

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startMatch } from './start-match';
 import { blueprintCost, TOWERS, type TowerId } from '../../src/game/towers';
 import { dwarfDefense, forestDefense, galaxyDefense, goblinDefense, winningOrders } from '../winning-orders';
 
@@ -53,8 +54,7 @@ test('the production command cards and wave loop reach Archimonde, win, and rest
   test.setTimeout(300_000);
   const errors: string[] = [];
   page.on('pageerror',e => errors.push(e.message));
-  await page.goto('/');
-  await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
+  await startMatch(page);
   await controlClock(page);
   const placed = new Set<string>();
   let next = 0;
@@ -95,6 +95,7 @@ test('the production command cards and wave loop reach Archimonde, win, and rest
   await expect(page.getByRole('dialog')).toContainText('Archimonde has fallen');
   await expect(page.getByRole('dialog')).toContainText('35 / 35');
   await page.getByRole('dialog').getByRole('button',{name:'Play again'}).dispatchEvent('click');
+  await page.getByRole('button',{name:'Start match',exact:true}).dispatchEvent('click');
   await expect(page.locator('#gold')).toHaveText('150');
   await expect(page.locator('#lives')).toHaveText('100');
   await expect(page.locator('#wave-number')).toHaveText('01');
@@ -121,9 +122,7 @@ for (const race of Object.keys(raceOrders) as (keyof typeof raceOrders)[]) {
     test.setTimeout(480_000);
     const errors:string[]=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.goto('/');
-    await expect(page.locator('#loading')).toBeHidden({timeout:30_000});
-    await page.getByRole('combobox',{name:'Race'}).selectOption(race);
+    await startMatch(page,race);
     await controlClock(page);
     await page.locator('#reset-view').dispatchEvent('click');
     const orders=raceOrders[race];

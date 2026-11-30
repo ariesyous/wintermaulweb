@@ -248,28 +248,39 @@ export function weaponStyle(kind: TowerId): HumanTowerId { return isHumanTower(k
 
 interface RaceDefinition {
   name: string; shortName: string; builderName: string; portrait: BuilderPortrait; builderRawcode: string;
+  specialty: string;
   quick: readonly TowerId[]; direct: readonly TowerId[]; catalog: readonly TowerId[];
 }
 export const RACES: Record<RaceId,RaceDefinition> = {
   human: {name:'Human Town Hall', shortName:'Human', builderName:'Human Builder', portrait:'builder', builderRawcode:'hC07',
+    specialty:'Branching tower upgrades',
     quick:['base','arrow','cannon','arcane'], direct:BUILDER_CARD, catalog:Object.keys(HUMAN_TOWERS) as HumanTowerId[]},
   orc: {name:'Orc Stronghold', shortName:'Orc', builderName:'Orc Peon', portrait:'orc-peon', builderRawcode:'nC03',
+    specialty:'Melee fighters and summons',
     quick:ORC_CARD.slice(0,4), direct:ORC_CARD, catalog:Object.keys(ORC_TOWERS) as OrcTowerId[]},
   critters: {name:'Critters UNITE', shortName:'Critters', builderName:'Animal Caller', portrait:'animal-caller', builderRawcode:'n01V',
+    specialty:'Cheap walls and splash damage',
     quick:CRITTER_CARD.slice(0,4), direct:CRITTER_CARD, catalog:CRITTER_CARD},
   gnoll: {name:'Gnoll Republic', shortName:'Gnoll', builderName:'Gnoll Builder', portrait:'gnoll-builder', builderRawcode:'n02A',
+    specialty:'Close-range ambushes',
     quick:GNOLL_CARD.slice(0,4), direct:GNOLL_CARD, catalog:GNOLL_CARD},
   aviaries: {name:'Aviaries', shortName:'Aviaries', builderName:'Aerial Worker', portrait:'aerial-worker', builderRawcode:'eC10',
+    specialty:'Air units and chain lightning',
     quick:AVIARY_CARD.slice(0,4), direct:AVIARY_CARD, catalog:AVIARY_CARD},
   outland: {name:'Outland', shortName:'Outland', builderName:'Chaos Peon', portrait:'chaos-peon', builderRawcode:'u001',
+    specialty:'Nether drakes and Bloodlust',
     quick:OUTLAND_CARD.slice(0,4), direct:OUTLAND_CARD, catalog:[...OUTLAND_CARD,'outland-nether-drake']},
   dwarves: {name:'Dwarven Mine', shortName:'Dwarves', builderName:'Miner', portrait:'dwarf-miner', builderRawcode:'e00H',
+    specialty:'Artillery and blacksmiths',
     quick:DWARF_CARD.slice(0,4), direct:DWARF_CARD, catalog:[...DWARF_CARD,'dwarf-golden-hunter']},
   goblins: {name:'Goblins', shortName:'Goblins', builderName:'Goblin Airship', portrait:'goblin-airship', builderRawcode:'e005',
+    specialty:'Mines and machines',
     quick:GOBLIN_CARD.slice(0,4), direct:GOBLIN_CARD, catalog:GOBLIN_CARD},
   'forest-trolls': {name:'Forest Troll Hut', shortName:'Forest Trolls', builderName:'Forest Troll Slave', portrait:'forest-troll-builder', builderRawcode:'n046',
+    specialty:'Throwing axes and stuns',
     quick:FOREST_CARD.slice(0,4), direct:FOREST_CARD, catalog:FOREST_CARD},
   galaxy: {name:'Galaxy', shortName:'Galaxy', builderName:'Nebula', portrait:'galaxy-nebula', builderRawcode:'e00G',
+    specialty:'Star volleys and shapeshifting',
     quick:GALAXY_CARD.slice(0,4), direct:GALAXY_CARD, catalog:[...GALAXY_CARD,'galaxy-bear','galaxy-crow']},
 };
 const paths = new Map(Object.values(RACES).flatMap(race => race.direct.flatMap(kind => traceBuildPath(kind, []))));

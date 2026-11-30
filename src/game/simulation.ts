@@ -185,10 +185,10 @@ export class Match {
     return yes('Construction queued.', tower.id);
   }
 
-  moveBuilder(p: Point): Result {
+  moveBuilder(p: Point): Result & { destination?: Point } {
     if (this.ended) return no('The match has ended.');
     this.goal = { x: Math.min(12, Math.max(-12, p.x)), z: Math.min(19, Math.max(-19, p.z)) };
-    return yes('Builder moving.');
+    return { ok: true, text: 'Builder moving.', destination: this.goal };
   }
 
   canUpgrade(t: Tower, kind: TowerKind) { return t.work === 'ready' && TOWERS[t.kind].upgrades.includes(kind); }
