@@ -2,6 +2,8 @@
 
 A single-player browser adaptation of the Gray lane in Warcraft Maul Reimagined Beta14.1. Choose **Human Town Hall** or **Orc Stronghold** on Classic Normal, maze through two checkpoints, and defend the ship across 35 waves. Kill Archimonde before he boards.
 
+[Play Wintermaulweb in your browser](https://ariesyous.github.io/wintermaulweb/). A desktop browser with WebGL and hardware acceleration is recommended.
+
 ## Play locally
 
 Use Node.js 22.12 or later and npm. Install the dependencies and start the development server from the project root.
@@ -60,6 +62,10 @@ npm run test:browser
 ```
 
 Browser tests serve the production build on port 4173 and exercise the same controls used during play. Stop a manual preview on that port before starting them. Production files are generated in `dist/`.
+
+## Deploy to GitHub Pages
+
+Set **Settings → Pages → Source** to **GitHub Actions**. The [deployment workflow](.github/workflows/pages.yml) builds and publishes `dist/` on pushes to `main`. You can also run **Deploy to GitHub Pages** from the **Actions** tab on `main`.
 
 ## Combat audio
 
