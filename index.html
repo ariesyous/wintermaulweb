@@ -3,94 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10191f">
+  <meta name="theme-color" content="#18212b">
   <meta name="description" content="Choose your race, build a maze, and defend the Gray lane through 35 waves of Classic Maul to face Archimonde.">
   <link rel="icon" href="%BASE_URL%crest.svg" type="image/svg+xml">
   <title>Wintermaulweb · Gray Lane</title>
 </head>
 <body>
-  <header class="masthead">
-    <div class="brand"><img src="%BASE_URL%crest.svg" alt=""><span>Wintermaul<span class="brand-web">web</span></span></div>
-    <span class="mode"><i class="ph ph-sword" aria-hidden="true"></i> Classic Maul</span>
-    <nav aria-label="Match controls">
-      <button id="guide-button" class="nav-action" aria-label="Field guide"><i class="ph ph-book-open-text"></i><span>Field guide</span></button>
-      <span class="nav-divider"></span>
-      <button id="sound-button" class="icon-button" title="Enable sound" aria-label="Enable sound" aria-pressed="false"><i class="ph ph-speaker-slash"></i></button>
-      <button id="pause-button" class="nav-action bordered" title="Pause match (P)"><i class="ph ph-pause"></i><span>Pause</span></button>
-    </nav>
-  </header>
-  <main class="warroom">
-    <section class="match-head" aria-label="Match overview">
-      <div class="match-setup">
-        <div class="location"><div class="eyebrow location-tag"><i class="ph ph-snowflake"></i> Icecrown</div><h1>Gray Lane</h1></div>
-        <label class="race-control">Race<select id="race-select" aria-label="Race"></select></label>
+  <main class="game-screen">
+    <header class="status-bar">
+      <div class="top-left">
+        <div class="brand"><img src="%BASE_URL%crest.svg" alt=""><span>Wintermaul<span class="brand-web">web</span></span></div>
+        <nav aria-label="Match controls">
+          <button id="guide-button" aria-label="Field guide" title="Field guide"><i class="ph ph-book-open-text"></i><span>Field guide</span></button>
+          <button id="pause-button" aria-label="Pause match" title="Pause match (P)"><i class="ph ph-pause"></i><span>Pause</span></button>
+          <button id="sound-button" title="Enable sound" aria-label="Enable sound" aria-pressed="false"><i class="ph ph-speaker-slash"></i></button>
+        </nav>
       </div>
-      <div class="resource-strip">
-        <div class="resource gold"><i class="ph ph-coins"></i><div><span>Gold</span><strong id="gold">150</strong></div></div>
-        <div class="resource lives"><i class="ph ph-shield-plus"></i><div><span>Ship lives</span><strong id="lives">100</strong></div></div>
-        <div class="resource" id="lumber-resource" hidden><i class="ph ph-tree"></i><div><span>Lumber</span><strong id="lumber">0</strong></div></div>
-        <div class="resource wave"><i class="ph ph-flag-pennant"></i><div><span>Wave</span><strong><b id="wave-number">01</b><small> / 35</small></strong></div></div>
+      <div class="phase-tag">
+        <span class="phase-emblem" aria-hidden="true"><i class="ph ph-snowflake"></i></span>
+        <span id="phase-name">Build phase</span><strong id="phase-clock">1:30</strong>
       </div>
+      <div class="resources" aria-label="Match resources">
+        <div class="resource gold" title="Gold"><i class="ph ph-coins"></i><span>Gold</span><strong id="gold">150</strong></div>
+        <div class="resource lumber" id="lumber-resource" title="Lumber" hidden><i class="ph ph-tree"></i><span>Lumber</span><strong id="lumber">0</strong></div>
+        <div class="resource lives" title="Ship lives"><i class="ph ph-shield-plus"></i><span>Ship lives</span><strong id="lives">100</strong></div>
+        <div class="resource wave" title="Wave"><i class="ph ph-flag-pennant"></i><span>Wave</span><strong><b id="wave-number">01</b><small> / 35</small></strong></div>
+      </div>
+    </header>
+
+    <section class="battlefield" aria-label="Battlefield">
+      <canvas id="battle-canvas" tabindex="0" aria-label="Interactive Gray lane battlefield. Select a tower blueprint, then click open ground to build. Arrow keys move a blueprint and Enter places it."></canvas>
+      <div id="selection-box" hidden></div>
+      <div class="builder-banner">
+        <button id="select-builder" class="builder-frame" aria-label="Select Human Builder" title="Select Human Builder"><img id="builder-portrait" src="%BASE_URL%art/units/builder.png" alt=""></button>
+        <div class="builder-info">
+          <div class="builder-line"><strong id="builder-name">Human Builder</strong><span id="builder-state">Ready</span></div>
+          <select id="race-select" aria-label="Race" title="Choose a race"></select>
+        </div>
+        <button id="builder-focus" class="small-icon" aria-label="Locate Human Builder" title="Locate Human Builder"><i class="ph ph-crosshair"></i></button>
+      </div>
+      <div class="map-pin" id="entry-pin" hidden><i class="ph ph-sign-in"></i> Creep entry</div>
+      <div class="map-pin ship-pin" id="ship-pin" hidden><i class="ph ph-anchor-simple"></i> Ship</div>
+      <div id="boss-panel" hidden><strong>Archimonde</strong><span id="boss-hp"></span><progress id="boss-health" aria-label="Archimonde health"></progress></div>
+      <div id="field-hint" class="field-hint" hidden></div>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+      <div id="loading" class="field-cover"><i class="ph ph-snowflake"></i><span>Preparing the battlefield…</span></div>
     </section>
 
-    <div class="game-layout">
-      <section class="battlefield" aria-label="Battlefield">
-        <canvas id="battle-canvas" tabindex="0" aria-label="Interactive Gray lane battlefield. Select a tower blueprint, then click open ground to build. Arrow keys move a blueprint and Enter places it."></canvas>
-        <div id="selection-box" hidden></div>
-        <div id="loading" class="field-cover"><i class="ph ph-snowflake"></i><span>Preparing the battlefield…</span></div>
-        <div class="field-top">
-          <div class="phase-tag"><span class="phase-light"></span><span id="phase-name">Build phase</span><span class="tag-rule"></span><span id="phase-clock">1:30</span></div>
-          <div class="map-tools">
-            <button id="grid-button" aria-label="Keep build grid visible" aria-pressed="false" title="Keep build grid visible (G)"><i class="ph ph-grid-four"></i></button>
-            <button id="route-button" aria-label="Show creep route" aria-pressed="true" title="Creep route (R)"><i class="ph ph-path"></i></button>
-          </div>
+    <footer class="command" aria-label="Command panel">
+      <section class="map-panel" aria-labelledby="map-name">
+        <div class="map-heading">
+          <h1 class="panel-title" id="map-name"><i class="ph ph-compass-rose"></i> Gray Lane</h1>
+          <button id="map-tools-toggle" class="small-icon" aria-label="Map controls" title="Map controls" aria-controls="map-tools" aria-expanded="false"><i class="ph ph-sliders-horizontal"></i></button>
         </div>
-        <div class="map-pin" id="entry-pin" hidden><i class="ph ph-sign-in"></i> Creep entry</div>
-        <div class="map-pin ship-pin" id="ship-pin" hidden><i class="ph ph-anchor-simple"></i> Ship</div>
-        <div id="boss-panel" hidden><strong>Archimonde</strong><span id="boss-hp"></span><progress id="boss-health" aria-label="Archimonde health"></progress></div>
-        <div class="field-bottom">
-          <div class="field-hint" id="field-hint"><i class="ph ph-mouse-simple"></i><span>Drag to select <b>·</b> Middle-drag to pan</span></div>
-          <div class="zoom-tools">
+        <div class="map-instruments">
+          <canvas id="minimap" width="256" height="256" tabindex="0" aria-label="Gray Lane minimap. Click or drag to move the camera. Use the arrow keys to pan and Home to fit the lane." title="Click or drag to move the camera"></canvas>
+          <div class="map-tools" id="map-tools" role="group" aria-label="Map controls">
+            <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><i class="ph ph-plus"></i></button>
             <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><i class="ph ph-minus"></i></button>
             <button id="reset-view" aria-label="Fit lane in view" title="Fit lane in view"><i class="ph ph-corners-out"></i></button>
-            <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><i class="ph ph-plus"></i></button>
+            <button id="grid-button" aria-label="Keep build grid visible" aria-pressed="false" title="Keep build grid visible (G)"><i class="ph ph-grid-four"></i></button>
+            <button id="route-button" aria-label="Show creep route" aria-pressed="true" title="Show creep route (R)"><i class="ph ph-path"></i></button>
           </div>
         </div>
-        <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
       </section>
 
-      <aside class="command" aria-label="Command panel">
-        <div class="command-heading"><div class="eyebrow"><span class="section-mark"></span> Command panel</div><h2>Construction</h2></div>
-        <div class="builder-line">
-          <button id="select-builder" class="builder-frame" aria-label="Select Human Builder"><img id="builder-portrait" src="%BASE_URL%art/units/builder.png" alt=""></button>
-          <div><strong id="builder-name">Human Builder</strong><span><i class="builder-dot"></i><span id="builder-state">Ready</span></span></div>
-          <button id="builder-focus" class="small-icon" aria-label="Locate Human Builder" title="Locate Human Builder"><i class="ph ph-crosshair"></i></button>
-        </div>
-        <div class="catalog-head"><h3 id="catalog-title">Quick build</h3><button id="build-menu" class="menu-toggle" aria-controls="catalog" aria-expanded="false"><span id="catalog-toggle-label">All Human towers</span> <kbd id="catalog-toggle-key">B</kbd></button></div>
-        <div class="catalog" id="catalog" aria-labelledby="catalog-title"></div>
-        <section class="blueprint-details" aria-live="polite">
-          <img id="focus-portrait" class="focus-portrait" alt="" hidden>
+      <section class="selection-panel" aria-labelledby="detail-title">
+        <div class="portrait-frame"><img id="focus-portrait" src="%BASE_URL%art/units/builder.png" alt=""></div>
+        <div class="unit-info">
+          <div class="eyebrow" id="detail-label">Selected builder</div>
+          <h2 id="detail-title" aria-live="polite">Human Builder</h2>
           <div id="selected-group" hidden></div>
-          <div class="detail-label eyebrow" id="detail-label">Selected blueprint</div>
-          <h3 id="detail-title">Base Tower</h3>
-          <p id="detail-copy">Shapes the maze. Upgrade it to arm this position.</p>
-          <p id="detail-path" hidden></p>
-          <div id="detail-properties" class="detail-properties"></div>
-          <div id="companion-actions" hidden><strong>Summon companion</strong><small id="companion-status"></small><div id="companion-buttons"></div></div>
-          <button id="bloodlust-toggle" aria-pressed="true" hidden>Bloodlust autocast on</button>
-        </section>
-        <div class="command-actions"><button class="build-action" id="build-action"></button><button class="build-action" id="upgrade-all" hidden></button><button class="sell-action" id="sell-action" hidden></button></div>
-      </aside>
+          <p id="detail-copy"></p><p id="detail-path" hidden></p>
+          <div class="detail-properties" id="detail-properties"></div>
+        </div>
+      </section>
 
       <section class="wave-forecast" aria-label="Wave forecast">
-        <div class="forecast-head"><h2><i class="ph ph-flag-pennant"></i> Wave forecast</h2>
-          <button id="speed-button" class="speed-button" title="Change game speed" aria-label="Change game speed"><i class="ph ph-fast-forward"></i><span>1×</span></button>
+        <div class="forecast-head"><h2 class="panel-title">Wave forecast</h2>
+          <button id="speed-button" title="Change game speed" aria-label="Change game speed"><i class="ph ph-fast-forward"></i><span>1×</span></button>
         </div>
-        <div class="forecast-body"><div id="wave-list" class="wave-list"></div>
-          <button id="start-wave" class="start-wave"><i class="ph ph-play"></i><span>Start wave</span></button>
+        <div id="wave-list" class="wave-list"></div>
+        <button id="forecast-toggle" class="small-icon" aria-label="Wave forecast" title="Wave forecast" aria-controls="wave-list" aria-expanded="false"><i class="ph ph-flag-pennant"></i></button>
+        <button id="start-wave" class="start-wave" title="Start wave (Space)"><i class="ph ph-play"></i><span>Start wave</span></button>
+      </section>
+
+      <section class="command-panel" aria-label="Tower commands">
+        <div class="command-card">
+          <div class="catalog-head">
+            <h2 id="catalog-title" class="panel-title">Quick build</h2>
+            <button id="build-menu" class="menu-toggle" aria-controls="catalog" aria-expanded="false"><span id="catalog-toggle-label">All towers</span><kbd id="catalog-toggle-key">B</kbd></button>
+          </div>
+          <div class="command-body">
+            <div class="catalog" id="catalog" aria-labelledby="catalog-title"></div>
+            <div id="companion-actions" hidden><strong>Summon companion</strong> <small id="companion-status"></small><div id="companion-buttons"></div></div>
+            <button id="bloodlust-toggle" aria-pressed="true" hidden>Bloodlust autocast on</button>
+            <div class="command-actions">
+              <button id="build-action"></button><button id="upgrade-all" hidden></button><button id="sell-action" hidden></button>
+            </div>
+          </div>
         </div>
       </section>
-    </div>
+    </footer>
   </main>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-inner">

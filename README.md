@@ -13,7 +13,7 @@ npm run dev
 
 Open the local URL printed by Vite. A desktop browser with WebGL and hardware acceleration is recommended. The game serves its models, interface fonts, and scenery locally.
 
-Gray starts with **150 gold and 100 ship lives**. Choose your race above the battlefield. Switching races with a defense in progress asks you to confirm a fresh match.
+Gray starts with **150 gold and 100 ship lives**. Choose your race beside the builder portrait in the upper left. Switching races with a defense in progress asks you to confirm a fresh match.
 
 **Quick build** shows four shortcuts into your race’s catalog. Open **All 20 towers** for Humans or **All 9 towers** for Orcs to see every option and its full placement price. For example, placing a Human Lightning Tower costs 20 gold for Base → Arrow → Lightning. An existing Arrow Tower can take that same upgrade for 10 gold.
 
@@ -30,15 +30,15 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Adjust the group | **Shift-click** a tower, or **left-drag** a selection box |
 | Upgrade or sell within a group | **Upgrade** affects one eligible tower. **Upgrade all** shows the count and full price. **Sell** affects the focused tower |
 | Order focus fire | Right-click an enemy with towers selected. Cold and Venom follow their own targeting rules |
-| Move the builder | Select the builder or its portrait, then right-click the ground |
+| Move the builder | Select the builder or its portrait, then right-click the ground. On a touchscreen, touch and hold the destination |
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
 | Cancel placement | **Escape** or right-click |
-| Pan and zoom | Middle-drag or touch-drag to pan. Scroll or use the zoom buttons |
+| Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll or use the minimap's zoom buttons. With the minimap focused, arrow keys pan and **Home** fits the lane |
 | Show the build grid or creep route | **G** or **R** |
 | Start a wave early | **Start wave** or **Space** during preparation |
 | Hear tower attacks, impacts, and enemy deaths | Click the **speaker** in the top bar. Click again to mute. |
 | Pause and restart | **P** or **Pause** |
-| Inspect upcoming enemies | Click a portrait in the wave forecast |
+| Inspect upcoming enemies | Click a portrait in the wave forecast. On compact screens, open the flag button beside **Start wave** |
 
 Air waves arrive on 5, 15, 20, 25, and 30. Champion waves send four enemies worth up to ten ship lives each. Gray receives double round gold and earns one lumber after wave 14. On wave 35, Archimonde follows the ground route with 392,700 HP and 9 Hero armor. Boarding ends the match at any health.
 

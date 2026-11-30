@@ -29,7 +29,7 @@ test('the Orc Peon builds, upgrades and fights, and switching races protects a l
   const picker = page.getByRole('combobox',{name:'Race'});
   await picker.selectOption('orc');
   await expect(page.locator('#builder-name')).toHaveText('Orc Peon');
-  await expect(page.locator('#detail-title')).toHaveText('Grunt');
+  await expect(page.locator('#detail-title')).toHaveText('Orc Peon');
   await expect(page.locator('#gold')).toHaveText('150');
   await expect(page.locator('#catalog .blueprint')).toHaveCount(4);
   await page.getByRole('button',{name:/All 9 towers/}).click();

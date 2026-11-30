@@ -127,6 +127,8 @@ export class Battlefield {
   private readonly plane = new Plane(0, 1, 0, 0);
   gridVisible = false;
   routeVisible = true;
+  viewCorners: Point[] = [];
+  routePath: Point[] = [];
 
   constructor(private canvas: HTMLCanvasElement, private input: Input) {
     this.engine = new Engine(canvas, true, { stencil: true, powerPreference: 'high-performance' }, false);
@@ -208,15 +210,36 @@ export class Battlefield {
 
   resize() {
     this.engine.resize();
-    const aspect = this.canvas.clientWidth / Math.max(1,this.canvas.clientHeight);
-    const vertical = Math.max(29, 57 / aspect) / this.scale;
+    const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+    if (!aspect) return;
+    // Run the lane up a portrait screen so the gate and harbor still fit at playing scale.
+    const portrait = aspect < 1;
+    this.direction.set(portrait ? 8 : 51, 57, portrait ? -56 : -25);
+    const vertical = (portrait ? Math.max(44, 28 / aspect) : Math.max(29, 57 / aspect)) / this.scale;
     this.camera.orthoTop = vertical / 2;
     this.camera.orthoBottom = -vertical / 2;
     this.camera.orthoRight = vertical * aspect / 2;
     this.camera.orthoLeft = -vertical * aspect / 2;
+    this.camera.getProjectionMatrix(true);
+    this.updateCamera();
+  }
+
+  private updateCamera() {
     this.camera.position.copyFrom(this.focus.add(this.direction));
     this.camera.setTarget(this.focus);
-    this.camera.getProjectionMatrix(true);
+    this.camera.getViewMatrix(true);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.viewCorners = [[0,0], [w,0], [w,h], [0,h]]
+      .map(([x,y]) => this.groundAt(x, y))
+      .filter((point): point is Point => point !== null);
+  }
+
+  get cameraCenter(): Readonly<Point> { return this.focus; }
+
+  panTo(point: Point) {
+    this.focus.x = Math.max(-15, Math.min(15, point.x));
+    this.focus.z = Math.max(shipPosition.z, Math.min(entrance.z, point.z));
+    this.updateCamera();
   }
 
   zoom(factor: number) { this.scale = Math.max(.76, Math.min(2.15,this.scale * factor)); this.resize(); }
@@ -229,7 +252,10 @@ export class Battlefield {
   focusBuilder(game: Match) { this.focus.set(game.builder.x,0,game.builder.z); this.scale = 1.48; this.resize(); }
   private ground(clientX: number, clientY: number): Point | null {
     const rect = this.canvas.getBoundingClientRect();
-    const ray = this.scene.createPickingRay(clientX - rect.left,clientY - rect.top,Matrix.Identity(),this.camera);
+    return this.groundAt(clientX - rect.left, clientY - rect.top);
+  }
+  private groundAt(x: number, y: number): Point | null {
+    const ray = this.scene.createPickingRay(x, y, null, this.camera);
     const length = ray.intersectsPlane(this.plane);
     if (length === null || length < 0) return null;
     const p = ray.origin.add(ray.direction.scale(length));
@@ -257,13 +283,14 @@ export class Battlefield {
   private connect() {
     const canvas = this.canvas;
     const box = document.getElementById('selection-box')!;
-    let down: {x:number; y:number; button:number; moved:boolean; pan:boolean; at:Point | null} | undefined;
+    let down: {x:number; y:number; button:number; moved:boolean; pan:boolean; started:number; at:Point | null} | undefined;
     let lastClick: {id:number; x:number; y:number; time:number} | undefined;
     canvas.addEventListener('contextmenu',e => e.preventDefault());
     canvas.addEventListener('pointerdown', e => {
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(e.pointerId);
-      down = {x:e.clientX, y:e.clientY, button:e.button, moved:false, pan:e.button === 1 || e.pointerType === 'touch', at:this.ground(e.clientX,e.clientY)};
+      down = {x:e.clientX, y:e.clientY, button:e.button, moved:false, pan:e.button === 1 || e.pointerType === 'touch',
+        started:e.timeStamp, at:this.ground(e.clientX,e.clientY)};
     });
     canvas.addEventListener('pointermove', e => {
       const p = this.ground(e.clientX,e.clientY);
@@ -271,10 +298,7 @@ export class Battlefield {
         down.moved = true;
         lastClick = undefined;
         if (down.pan && down.at && p) {
-          this.focus.x = Math.max(-15,Math.min(15,this.focus.x + down.at.x - p.x));
-          this.focus.z = Math.max(-19,Math.min(19,this.focus.z + down.at.z - p.z));
-          this.camera.position.copyFrom(this.focus.add(this.direction));
-          this.camera.setTarget(this.focus);
+          this.panTo({x: this.focus.x + down.at.x - p.x, z: this.focus.z + down.at.z - p.z});
         } else if (down.button === 0 && !this.input.placing()) {
           const rect = canvas.getBoundingClientRect();
           box.hidden = false;
@@ -302,7 +326,8 @@ export class Battlefield {
       const picked = this.scene.pick(e.clientX-rect.left,e.clientY-rect.top,m =>
         m.isPickable && (m.metadata?.towerId !== undefined || m.metadata?.creepId !== undefined || m.metadata?.builder));
       const hit = picked?.pickedMesh?.metadata;
-      if (drag.button === 2) { lastClick = undefined; this.input.move(p,hit?.creepId); return; }
+      const touchOrder = e.pointerType === 'touch' && e.timeStamp - drag.started >= 500 && !this.input.placing();
+      if (drag.button === 2 || touchOrder) { lastClick = undefined; this.input.move(p,hit?.creepId); return; }
       if (drag.button !== 0) return;
       const towerId = hit?.towerId ?? (!hit && this.previousGame?.towers.find(t => t.work !== 'queued' && Math.abs(t.x-p.x)<1 && Math.abs(t.z-p.z)<1)?.id);
       const plainClick = !e.shiftKey && !e.ctrlKey && !this.input.placing();
@@ -457,6 +482,7 @@ export class Battlefield {
       this.route?.dispose();
       this.airRoute = game.wave.flying;
       const path = this.airRoute ? [entrance,...checkpoints] : game.routes.fullPath();
+      this.routePath = path;
       this.route = routeArrows(this.scene,path,this.routePaint);
       const held = new Set<string>();
       for (const p of game.heldFootprints) {

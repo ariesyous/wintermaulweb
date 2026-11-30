@@ -7,6 +7,7 @@ import { allies, companionKeys, type Companion } from './game/orcs';
 import { type Point } from './game/lane';
 import { TowerSelection } from './game/selection';
 import type { Battlefield } from './view/battlefield';
+import { Minimap } from './view/minimap';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const icon = (name: string) => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
@@ -16,6 +17,7 @@ const clock = (s: number) => `${Math.floor(s/60)}:${digits(s%60)}`;
 const text = (id: string, value: string) => { const node = el(id); if (node.textContent !== value) node.textContent = value; };
 const button = (id: string, action: () => void) => el(id).addEventListener('click', action);
 const towerName = (kind: TowerKind) => TOWERS[kind].name;
+const builderMoveHint = () => matchMedia('(pointer: coarse)').matches ? 'Touch and hold open ground to move.' : 'Right-click open ground to move.';
 const openingNotes: Record<RaceId, readonly string[]> = {
   human: [
     'Wisps follow the maze on foot. A cheap wall can give your armed towers another shot.',
@@ -103,6 +105,7 @@ let audioContext: AudioContext | undefined;
 let audioMix: CombatAudio | undefined;
 let soundRevision = 0;
 let detailKey = '', hudKey = '', previewKey = '';
+let renderedCatalog = '';
 let lastNotice = 0, lastEnd = false, toastEnd = 0, lastFrame = 0, accumulator = 0, nextUi = 0;
 let endedAt: number | undefined;
 const dialog = el<HTMLDialogElement>('dialog');
@@ -186,7 +189,7 @@ function cancelPlacement() {
 function openBuildMenu() {
   if (game.ended) return;
   selection.replace([]); armed = null; chosen = game.faction.quick[0]; buildMenu = true; redraw();
-  canvas.focus({preventScroll:true});
+  el('build-menu').focus({preventScroll:true});
 }
 
 function commandCard() {
@@ -220,7 +223,7 @@ function catalogButton(kind: TowerKind, upgrade: boolean) {
   const origin = path.length ? 'Via '+path.join(' → ') : 'Direct build';
   const shortcut = buildMenu && quick>=0 && game.faction.direct.includes(kind) ? key+' / '+nativeKey : key;
   return `<button class="blueprint ${game.gold<cost?'unaffordable':''}" id="card-${kind}" data-kind="${kind}"
-    aria-pressed="${kind===chosen}" aria-label="${name}, ${cost} gold ${upgrade?'upgrade':'blueprint'}${buildMenu?', '+origin:''}">
+    aria-pressed="${kind===chosen && (armed!==null || upgrade)}" title="${name} · ${cost} gold${shortcut?' ('+shortcut+')':''}" aria-label="${name}, ${cost} gold ${upgrade?'upgrade':'blueprint'}${buildMenu?', '+origin:''}">
     ${shortcut?`<span class="hotkey">${shortcut}</span>`:''}<span class="price">${icon('coins')}<span class="cost">${upgrade?'+':''}${cost}</span></span>
     <img src="${asset(kind)}" alt=""><strong>${name}</strong>${buildMenu?`<small>${origin}</small>`:''}</button>`;
 }
@@ -234,11 +237,15 @@ function refreshDetails() {
   const key = [game.race,chosen,armed,buildMenu,...members.map(t => t.id+'-'+t.kind+'-'+t.work),game.gold,game.phase,recharge,bloodlust,t?.bloodlustDisabled].join('/');
   if (key === detailKey) return;
   detailKey = key;
-  const portrait = el<HTMLImageElement>('focus-portrait');
-  portrait.hidden = !t;
-  if (t) { portrait.src = asset(t.kind); portrait.alt = 'Focused '+towerName(t.kind); }
   const eligible = eligibleUpgrades();
   const upgrading = eligible.length > 0;
+  const builderSelected = !t && !armed;
+  const portrait = el<HTMLImageElement>('focus-portrait');
+  const portraitId = t?.kind ?? armed ?? game.faction.portrait;
+  if (portrait.getAttribute('src') !== asset(portraitId)) portrait.src = asset(portraitId);
+  portrait.parentElement!.classList.toggle('builder', builderSelected);
+  portrait.alt = t ? 'Focused '+towerName(t.kind) : armed ? towerName(armed) : game.faction.builderName;
+  el('select-builder').setAttribute('aria-pressed', String(builderSelected));
   const group = el('selected-group');
   group.hidden = members.length < 2;
   if (!group.hidden) {
@@ -261,34 +268,54 @@ function refreshDetails() {
     el('companion-buttons').innerHTML = (Object.keys(companionKeys) as Companion[]).map(kind =>
       `<button data-summon="${kind}" ${recharge||game.ended?'disabled':''}>${allies[kind].name} <kbd>${companionKeys[kind]}</kbd></button>`).join('');
   }
-  text('catalog-title',buildMenu ? game.faction.shortName+' tower catalog' : t ? 'Tower upgrades' : 'Quick build');
-  el('catalog').classList.toggle('full-card',buildMenu);
-  el('catalog').closest('.command')?.classList.toggle('browsing-towers',buildMenu);
+  let catalogTitle = 'Quick build';
+  if (buildMenu) catalogTitle = game.faction.shortName+' tower catalog';
+  else if (t) catalogTitle = cards.length ? 'Tower upgrades' : 'Tower commands';
+  text('catalog-title', catalogTitle);
+  const catalog = el('catalog');
+  if (catalog.classList.contains('full-card') !== buildMenu) catalog.parentElement!.scrollTop = 0;
+  catalog.classList.toggle('full-card',buildMenu);
+  catalog.closest('.command')?.classList.toggle('browsing-towers',buildMenu);
   el('build-menu').setAttribute('aria-expanded',String(buildMenu));
   text('catalog-toggle-label',buildMenu?'Quick view':'All '+game.faction.catalog.length+' towers');
   text('catalog-toggle-key',buildMenu?'Esc':'B');
   const priceNote = game.faction.direct.length < game.faction.catalog.length ? 'Prices include all required stages.' : 'Choose a blueprint by clicking it or pressing its letter.';
-  el('catalog').innerHTML = buildMenu
+  const markup = buildMenu
     ? '<p class="catalog-note">'+priceNote+'</p>'+catalogSections().filter(section=>section.towers.length).map(section =>
       `<section class="tower-section"><h4>${section.title}</h4>${section.towers.map(kind=>catalogButton(kind,false)).join('')}</section>`).join('')
     : cards.map(kind=>catalogButton(kind,!!t)).join('');
-  el('catalog-title').hidden = !cards.length;
-  const attack = TOWERS[chosen].attack;
-  text('detail-title',towerName(chosen));
-  text('detail-copy',TOWERS[chosen].description);
-  const queuedPath = !t && buildPath(chosen).length>1;
+  if (markup !== renderedCatalog) {
+    const focusedCard = document.activeElement?.closest('#catalog button');
+    catalog.innerHTML = markup;
+    renderedCatalog = markup;
+    if (focusedCard) document.getElementById(focusedCard.id)?.focus({preventScroll: true});
+  }
+  const inspected = t && !upgrading ? t.kind : chosen;
+  const tower = TOWERS[inspected];
+  const attack = tower.attack;
+  text('detail-title',builderSelected ? game.faction.builderName : tower.name);
+  text('detail-copy',builderSelected ? 'Choose a tower to build. '+builderMoveHint() : tower.description);
+  const queuedPath = armed && buildPath(chosen).length>1;
   el('detail-path').hidden = !queuedPath;
   if (queuedPath) text('detail-path',buildPath(chosen).map(towerName).join(' → ')+' · '+blueprintCost(chosen)+' gold total');
   const workLabels = {queued:'Builder en route', building:'Under construction', upgrading:'Upgrading', ready:'Selected tower'};
-  text('detail-label',upgrading ? 'Available upgrade' : t ? workLabels[t.work]+(bloodlust ? ' · Bloodlust '+bloodlust+'s' : '') : armed ? 'Placing blueprint' : 'Selected blueprint');
-  el('detail-properties').innerHTML = attack ? [attack,TOWERS[chosen].secondaryAttack].filter(w => !!w).map(w =>
-    `<span>${icon('sword')}${w.damageBase+w.dice}–${w.damageBase+w.dice*w.sides}</span><span>${icon('crosshair')}${w.range} range</span><span>${icon(w.air?'wind':'footprints')}${w.air ? (w.ground ? 'Air & ground' : 'Air') : 'Ground'}</span>`).join('') :
-    `<span>${icon('grid-four')}2 × 2 cells</span><span>${icon('hourglass-medium')}${TOWERS[chosen].buildTime}s build</span>`;
+  text('detail-label',upgrading ? 'Available upgrade' : t ? workLabels[t.work]+(bloodlust ? ' · Bloodlust '+bloodlust+'s' : '') : armed ? 'Placing blueprint' : 'Selected builder');
+  const properties = el('detail-properties');
+  if (builderSelected) {
+    const count = game.towers.length;
+    properties.innerHTML = `<span>${icon('castle-turret')}${count} ${count === 1 ? 'tower' : 'towers'}</span>`;
+  } else if (attack) {
+    properties.innerHTML = [attack, tower.secondaryAttack].filter(w => !!w).map(w =>
+      `<span>${icon('sword')}${w.damageBase+w.dice}–${w.damageBase+w.dice*w.sides}</span><span>${icon('crosshair')}${w.range} range</span><span>${icon(w.air?'wind':'footprints')}${w.air ? (w.ground ? 'Air & ground' : 'Air') : 'Ground'}</span>`).join('');
+  } else {
+    properties.innerHTML = `<span>${icon('grid-four')}2 × 2 cells</span><span>${icon('hourglass-medium')}${tower.buildTime}s build</span>`;
+  }
   const action = el<HTMLButtonElement>('build-action');
   const isWorking = t && t.work !== 'ready';
   const actionText = upgrading ? `Upgrade · ${TOWERS[chosen].cost} gold` : armed ? 'Cancel placement' :
     isWorking ? workLabels[t.work] : t ? 'Place another' : 'Place tower';
   action.innerHTML = `${icon(armed?'x':'hammer')} <span>${actionText}</span>`;
+  action.hidden = builderSelected;
   action.disabled = game.ended || (!!isWorking && !upgrading) || (upgrading && game.gold < TOWERS[chosen].cost);
   const batch = el<HTMLButtonElement>('upgrade-all');
   batch.hidden = !upgrading || members.length < 2;
@@ -299,9 +326,8 @@ function refreshDetails() {
   sell.hidden = !t;
   sell.disabled = game.ended;
   if (t) sell.innerHTML = `${icon('coins')} Sell · ${game.refund(t)}`;
-  el('field-hint').innerHTML = armed
-    ? `${icon('cursor-click')}<span>Click to place <b>·</b> Shift to repeat <b>·</b> Esc to cancel</span>`
-    : `${icon('mouse-simple')}<span>Drag to select <b>·</b> Middle-drag to pan</span>`;
+  el('field-hint').hidden = !armed;
+  if (armed) el('field-hint').innerHTML = `${icon('cursor-click')}Place ${tower.name} on open ground<span class="keyboard-hint"> · Shift to repeat · Esc to cancel</span>`;
 }
 
 function refreshHUD() {
@@ -315,6 +341,7 @@ function refreshHUD() {
     const image = el<HTMLImageElement>('builder-portrait');
     if (image.getAttribute('src') !== asset(game.faction.portrait)) image.src = asset(game.faction.portrait);
     el('select-builder').setAttribute('aria-label','Select '+builderName);
+    el('select-builder').title = 'Select '+builderName;
     el('builder-focus').setAttribute('aria-label','Locate '+builderName);
     el('builder-focus').title = 'Locate '+builderName;
     text('gold',String(game.gold)); text('lives',String(game.lives)); text('wave-number',digits(game.waveIndex+1));
@@ -336,9 +363,9 @@ function refreshHUD() {
       forecast.dataset.window = forecastKey;
       forecast.innerHTML = WAVES.slice(first,first+5).map((w,n) => {
         const i = n+first;
-        const label = i < game.clearedWaves ? 'Cleared' : digits(i+1)+(w.category === 'regular' ? '' : ' · '+w.category);
-        return `<button id="wave-${i}" data-wave="${i}" class="wave-step ${i === game.waveIndex ? 'active' : ''}" aria-label="Inspect wave ${i+1}, ${w.name}">
-          <img src="${asset(w.id)}" alt=""><span><small>${label}</small><strong>${w.name}</strong></span></button>`;
+        const description = `Wave ${i+1} · ${w.name} · ${i < game.clearedWaves ? 'Cleared' : w.category}`;
+        return `<button id="wave-${i}" data-wave="${i}" class="wave-step ${i === game.waveIndex ? 'active' : ''}" title="${description}" aria-label="Inspect wave ${i+1}, ${w.name}">
+          <img src="${asset(w.id)}" alt=""><small>${digits(i+1)}</small><strong>${description}</strong></button>`;
       }).join('');
     }
     el('entry-pin').innerHTML = game.wave.category === 'boss' ? `${icon('flame')} Broken gate` : `${icon('sign-in')} Creep entry`;
@@ -354,6 +381,7 @@ function refreshHUD() {
 }
 
 function startWave() {
+  setForecast(false);
   if (game.ended) { restart(); return; }
   const result = game.startWave();
   if (result.ok) { chime('start'); redraw(); }
@@ -393,6 +421,7 @@ function showGuide() {
       <div><span>All towers / quick build</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>
       <div><span>Select matching visible towers</span><kbd>Double-click / Ctrl-click</kbd></div><div><span>Add or remove a tower</span><kbd>Shift + click</kbd></div>
       <div><span>Box select / pan</span><kbd>Left-drag / middle-drag</kbd></div>
+      <div><span>Move the camera on the minimap</span><kbd>Click or drag</kbd></div>
       <div><span>Move builder / focus fire</span><kbd>Right-click</kbd></div><div><span>Position / place by keyboard</span><kbd>Arrows / Enter</kbd></div>
       <div><span>Start wave / pause in combat</span><kbd>Space</kbd></div><div><span>Grid / route</span><kbd>G / R</kbd></div>
     </div><details class="roster"><summary>${game.faction.shortName} ${hasUpgrades ? 'tower tree' : 'towers'}</summary><p>Select a blueprint to place it.${hasUpgrades ? ' The price includes every required upgrade.' : ''}</p>
@@ -438,6 +467,7 @@ function showEnd() {
 function restart() { resetMatch(game.race); }
 function resetMatch(race: RaceId) {
   audioMix?.silence();
+  setForecast(false);
   game = new Match(undefined,race); selection.replace([]); chosen = game.faction.quick[0]; armed = null; buildMenu = false; cursor = null; lastNotice = 0;
   lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(); closeDialog();
 }
@@ -477,7 +507,26 @@ button('bloodlust-toggle',() => {
 });
 el('wave-list').addEventListener('click', e => {
   const card = (e.target as Element).closest<HTMLButtonElement>('[data-wave]');
-  if (card) showWave(Number(card.dataset.wave));
+  if (card) { setForecast(false); showWave(Number(card.dataset.wave)); }
+});
+function setForecast(open: boolean) {
+  const toggle = el('forecast-toggle');
+  toggle.setAttribute('aria-expanded', String(open));
+}
+button('forecast-toggle', () => setForecast(el('forecast-toggle').getAttribute('aria-expanded') !== 'true'));
+const mapToolsToggle = el('map-tools-toggle');
+function setMapTools(open: boolean) {
+  mapToolsToggle.setAttribute('aria-expanded', String(open));
+}
+button('map-tools-toggle', () => setMapTools(mapToolsToggle.getAttribute('aria-expanded') !== 'true'));
+document.addEventListener('pointerdown', event => {
+  if (!(event.target instanceof Element)) return;
+  if (!event.target.closest('.wave-forecast') && el('forecast-toggle').getAttribute('aria-expanded') === 'true') setForecast(false);
+  if (!event.target.closest('.map-panel') && mapToolsToggle.getAttribute('aria-expanded') === 'true') setMapTools(false);
+  if (buildMenu && !event.target.closest('.command-panel')) {
+    buildMenu = false;
+    redraw();
+  }
 });
 button('build-action',() => actOnBlueprint());
 button('upgrade-all',() => actOnBlueprint(true));
@@ -513,7 +562,7 @@ button('sound-button',async () => {
 });
 button('speed-button',() => { speed = speed===1?2:speed===2?4:1; redraw(); });
 button('select-builder',cancelPlacement);
-button('builder-focus',() => { cancelPlacement(); board?.focusBuilder(game); toast('Right-click the battlefield to move your builder.'); });
+button('builder-focus',() => { cancelPlacement(); board?.focusBuilder(game); toast(builderMoveHint()); });
 button('grid-button',() => {if (board) el('grid-button').setAttribute('aria-pressed',String(board.gridVisible = !board.gridVisible));});
 button('route-button',() => {if (board) el('route-button').setAttribute('aria-pressed',String(board.routeVisible = !board.routeVisible));});
 button('zoom-in',() => board?.zoom(1.2)); button('zoom-out',() => board?.zoom(1/1.2)); button('reset-view',() => board?.home());
@@ -521,10 +570,11 @@ window.addEventListener('keydown',e => {
   if (e.target instanceof HTMLSelectElement || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (dialog.open) { if (e.key.toLowerCase()==='p') closeDialog(); return; }
   const key = e.key.toLowerCase();
+  if (e.target instanceof HTMLButtonElement && (key === 'enter' || key === ' ')) return;
   const hotkeyCard = buildMenu ? game.faction.direct : selection.ids.length ? commandCard() : [];
   const command = hotkeyCard.find(kind=>TOWERS[kind].hotkey.toLowerCase()===key);
   if (key >= '1' && key <= '4' && key.length === 1) { e.preventDefault(); choose(game.faction.quick[Number(key)-1]); }
-  else if (key === 'escape') cancelPlacement();
+  else if (key === 'escape') { setForecast(false); setMapTools(false); cancelPlacement(); }
   else if (key === 'b') { e.preventDefault(); openBuildMenu(); }
   else if (currentTower()?.kind === 'orc-rexxar' && Object.values(companionKeys).includes(key.toUpperCase())) {
     e.preventDefault();
@@ -578,6 +628,7 @@ async function launch() {
       },
     });
     await board.scene.whenReadyAsync();
+    const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;
     redraw();
     lastFrame = performance.now();
@@ -597,6 +648,7 @@ async function launch() {
       lastFrame = now;
       if (now >= nextUi) {
         refreshHUD(); refreshPreview();
+        minimap.draw(game, selection.ids);
         if (lastNotice !== game.noticeSerial) { lastNotice = game.noticeSerial; toast(game.notice); }
         if (now > toastEnd) el('toast').hidden = true;
         nextUi = now + 90;
