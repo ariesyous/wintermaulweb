@@ -1,19 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { startMatch } from './start-match';
 import { readFileSync } from 'node:fs';
 
 const recordingCount=Object.keys(JSON.parse(readFileSync(new URL('../../scripts/combat-prompts.json',import.meta.url),'utf8'))).length;
 
 declare global {
-  interface Window { soundAudit: { played: string[]; loaded: string[]; active: number } }
+  interface Window { soundAudit: { played: {id:string; when:number}[]; loaded: string[]; active: number } }
 }
 
-test('the speaker enables distinct live combat cues, and pause and mute cut off active sounds', async ({page}) => {
-  const errors: string[] = [];
-  page.on('pageerror',e=>errors.push(e.message));
+async function trackPlayback(page: Page) {
   // Follow each shipped recording through the browser decoder to the source that actually plays.
   await page.addInitScript(() => {
-    const audit = window.soundAudit = {played:[] as string[],loaded:[] as string[],active:0};
+    const audit: Window['soundAudit'] = window.soundAudit = {played:[],loaded:[],active:0};
     const rawIds = new WeakMap<ArrayBuffer,string>(), decodedIds = new WeakMap<AudioBuffer,string>();
     const read = Response.prototype.arrayBuffer;
     Response.prototype.arrayBuffer = async function () {
@@ -30,35 +28,45 @@ test('the speaker enables distinct live combat cues, and pause and mute cut off 
     };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
-      audit.played.push(this.buffer && decodedIds.get(this.buffer) || 'other');
+      audit.played.push({id:this.buffer && decodedIds.get(this.buffer) || 'other',when:args[0] ?? this.context.currentTime});
       audit.active++;
       this.addEventListener('ended',()=>audit.active--,{once:true});
       return start.apply(this,args);
     };
   });
-  await startMatch(page);
-  await expect(page.getByRole('button',{name:'Enable sound'})).toHaveAttribute('aria-pressed','false');
-  await page.evaluate(() => {
+}
+
+async function placeDefense(page: Page, towers: [string,number,number][]) {
+  await page.evaluate(towers => {
     const canvas = document.getElementById('battle-canvas')!;
     canvas.style.width='400px'; canvas.style.height='280px';
     const key = (key: string) => window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
-    for (const [kind,x,z] of [['arrow',-4,12],['cannon',3,12],['lightning',0,14]] as const) {
+    for (const [kind,x,z] of towers) {
       key('Escape');
       document.getElementById('guide-button')!.click();
       const blueprint=document.querySelector<HTMLButtonElement>(`[data-blueprint="${kind}"]`)!;
       blueprint.closest('details')!.open=true; blueprint.click();
-      for (let i=0; i<3-x; i++) key('ArrowLeft');
-      for (let i=0; i<z; i++) key('ArrowUp');
+      for (let i=0; i<Math.abs(x-3); i++) key(x<3 ? 'ArrowLeft' : 'ArrowRight');
+      for (let i=0; i<Math.abs(z); i++) key(z<0 ? 'ArrowDown' : 'ArrowUp');
       key('Enter');
     }
-  });
+  },towers);
+}
+
+test('the speaker enables distinct live combat cues, and pause and mute cut off active sounds', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  await trackPlayback(page);
+  await startMatch(page);
+  await expect(page.getByRole('button',{name:'Enable sound'})).toHaveAttribute('aria-pressed','false');
+  await placeDefense(page,[['arrow',-4,12],['cannon',3,12],['lightning',0,14]]);
   await expect(page.locator('#gold')).toHaveText('110');
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:25_000});
   expect(await page.evaluate(()=>window.soundAudit.played.length)).toBe(0);
   await page.getByRole('button',{name:'Enable sound'}).click();
   await expect.poll(()=>page.evaluate(()=>window.soundAudit.loaded.length)).toBe(recordingCount);
   await page.getByRole('button',{name:'Start wave',exact:true}).click();
-  await expect.poll(()=>page.evaluate(()=>[...new Set(window.soundAudit.played)]),{timeout:20_000})
+  await expect.poll(()=>page.evaluate(()=>[...new Set(window.soundAudit.played.map(cue=>cue.id))]),{timeout:20_000})
     .toEqual(expect.arrayContaining(['click','start','bow','bow2','cannon','cannon2','shellImpact','boltCast','lightning','arcJump','spiritFall']));
 
   await page.keyboard.press('p');
@@ -73,6 +81,24 @@ test('the speaker enables distinct live combat cues, and pause and mute cut off 
   await expect.poll(()=>page.evaluate(()=>window.soundAudit.active)).toBe(0);
   await page.waitForTimeout(450);
   expect(await page.evaluate(()=>window.soundAudit.played.length)).toBe(mutedCount);
-  expect(await page.evaluate(()=>window.soundAudit.played)).not.toContain('other');
+  expect(await page.evaluate(()=>window.soundAudit.played.map(cue=>cue.id))).not.toContain('other');
   expect(errors).toEqual([]);
+});
+
+test('a group of Chaos Grunts rotates axe chops with room between swings', async ({page}) => {
+  await trackPlayback(page);
+  await startMatch(page,'outland');
+  await placeDefense(page,[['outland-grunt',1,15],['outland-grunt',-1,15],['outland-grunt',1,13],['outland-grunt',-1,13]]);
+  await expect(page.locator('#gold')).toHaveText('118');
+  await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:25_000});
+  await page.getByRole('button',{name:'Enable sound'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.soundAudit.loaded.length)).toBe(recordingCount);
+  await page.locator('#speed-button').click();
+  await page.getByRole('button',{name:'Start wave',exact:true}).click();
+  const chops=()=>page.evaluate(()=>window.soundAudit.played.filter(cue=>cue.id.startsWith('chaosAxe')));
+  await expect.poll(async ()=>(await chops()).length,{timeout:15_000}).toBeGreaterThanOrEqual(4);
+  const played=await chops();
+  expect(played.slice(0,4).map(cue=>cue.id)).toEqual(['chaosAxe','chaosAxe2','chaosAxe3','chaosAxe']);
+  for (let i=1;i<played.length;i++) expect(played[i].when-played[i-1].when).toBeGreaterThan(.22);
+  expect(await page.evaluate(()=>window.soundAudit.played.map(cue=>cue.id))).not.toContain('blade');
 });

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { combatCue } from '../src/audio/combatAudio';
+import { takes } from '../src/audio/soundBank';
 import prompts from '../scripts/combat-prompts.json';
 import { TOWERS } from '../src/game/towers';
 import { WAVES } from '../src/game/reference';
@@ -61,6 +62,18 @@ test('arrows and thrown spears have different releases, and metal changes the co
   assert.deepEqual([combatCue(arrow)?.id,combatCue(spear)?.id],['bow','spear']);
   assert.equal(combatCue({...arrow,type:'impact',targetKind:'militia'})?.id,'shaftHit');
   assert.equal(combatCue({...spear,type:'impact',targetKind:'steel-golem'})?.id,'armorHit');
+});
+
+test('the Chaos Grunt plays a single axe chop per melee strike and honors spell effects', () => {
+  const grunt=release('outland-grunt'), knight=combatCue(release('knight'))!;
+  const chop=combatCue(grunt)!;
+  assert.equal(chop.id,'chaosAxe');
+  assert.deepEqual(chop.at,grunt.shot.from);
+  assert.ok(chop.gain<knight.gain);
+  assert.equal(combatCue({...grunt,type:'impact'}),undefined);
+  assert.equal(knight.id,'blade');
+  assert.equal(combatCue(release('orc-grunt'))?.id,'blade');
+  assert.equal(combatCue({...grunt,shot:{...grunt.shot,effect:'fire'}})?.id,'flame');
 });
 
 test('all wave deaths have a sound, including stone, metal, spirit, flying and boss deaths', () => {
@@ -142,4 +155,12 @@ test('both cannon reports carry on small speakers and every lightning take is br
   const bows=(['bow','bow2','bow3'] as const).map(id=>energyAbove(id,1800));
   const bolts=(['lightning','lightning2'] as const).map(id=>energyAbove(id,1800));
   assert.ok(Math.min(...bolts)>1.30*Math.max(...bows));
+});
+
+test('Chaos Grunt chops retain audible mids with less high-frequency ringing than the blade', () => {
+  const bladeRing=energyAbove('blade',3500);
+  for (const id of takes.chaosAxe!) {
+    assert.ok(energyAbove(id,300)>.15,id+' needs a midrange impact');
+    assert.ok(energyAbove(id,3500)<bladeRing/3,id+' has too much high-frequency energy');
+  }
 });

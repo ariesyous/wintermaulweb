@@ -1,14 +1,14 @@
 import { deathStyle } from '../art/deaths';
 import type { Point } from '../game/lane';
 import { HZ, shotStyle, type CombatEvent, type CreepKind, type DeathEvent } from '../game/simulation';
-import type { HumanTowerId } from '../game/towers';
+import type { HumanTowerId, TowerId } from '../game/towers';
 import { commandGain, takes, type Chime, type CombatSound, type SoundId } from './soundBank';
 
 type Importance = 'impact' | 'attack' | 'death' | 'ui' | 'boss';
 const rank: Record<Importance,number> = {impact:0,attack:1,death:2,ui:3,boss:4};
 const MIN_INTERVAL: Record<Importance,number> = {impact:.12,attack:.12,death:.19,ui:0,boss:0};
 const spacing: Partial<Record<CombatSound,number>> = {
-  bow:.10, cannon:.23, shellImpact:.19, blast:.19, boltCast:.15, lightning:.18, arcJump:.07, flame:.18, rune:.15, immolate:.23,
+  bow:.10, cannon:.23, shellImpact:.19, blast:.19, boltCast:.15, lightning:.18, arcJump:.07, flame:.18, rune:.15, immolate:.23, chaosAxe:.23,
 };
 const MAX_VOICES = 16;
 interface WeaponSound { shot: CombatSound; gain: number; hit?: CombatSound; pitch: number; hitGain: number }
@@ -42,10 +42,14 @@ function deathSound(e: DeathEvent): CombatSound {
   return creatureDeaths[e.kind] ?? deaths[deathStyle(e)];
 }
 const spear = weapon('spear',.52,'shaftHit');
+const towerWeapons: Partial<Record<TowerId,WeaponSound>> = {
+  'outland-grunt': weapon('chaosAxe',.42),
+  'orc-headhunter': spear, 'orc-berserker': spear,
+};
 const metalTargets = new Set<CreepKind>(['clockwerk','mini-tank','heavy-tank','steel-golem']);
-const recordings = new Set<SoundId>(['arcJump','immolate','armorHit','spear',...Object.values(deaths),
+const recordings = new Set<SoundId>(['arcJump','immolate','armorHit',...Object.values(deaths),
   ...Object.values(creatureDeaths),...Object.keys(commandGain) as Chime[]]);
-for (const {shot,hit} of Object.values(weapons)) { recordings.add(shot); if (hit) recordings.add(hit); }
+for (const {shot,hit} of [...Object.values(weapons),...Object.values(towerWeapons)]) { recordings.add(shot); if (hit) recordings.add(hit); }
 for (const group of Object.values(takes)) for (const take of group) recordings.add(take);
 
 // Small pitch variations are derived from the entity. Playback never consumes the match's random rolls.
@@ -64,8 +68,7 @@ export function combatCue(e: CombatEvent): Cue | undefined {
   const s = e.shot;
   const style = shotStyle(s);
   if (style==='base' || style==='phoenix-egg') return;
-  const throwingSpear = !s.effect && (s.kind==='orc-headhunter' || s.kind==='orc-berserker');
-  const profile = throwingSpear ? spear : weapons[style];
+  const profile = s.effect ? weapons[style] : towerWeapons[s.kind] ?? weapons[style];
   const pitch = profile.pitch*variation(s.id);
   const hop = s.bounced?.length ?? 0;
   if (style==='lightning' && hop) {
