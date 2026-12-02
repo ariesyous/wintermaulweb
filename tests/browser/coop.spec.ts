@@ -69,8 +69,8 @@ test('two independent browsers share a ship, command their own lanes, and play w
   } finally { await guestBrowser.close(); }
 });
 
-test('solo play can recruit optional bot defenders', async ({page}) => {
-  await page.goto('/');
+test('solo play can recruit optional bot defenders', async ({page,baseURL}) => {
+  await page.goto(baseURL!);
   await page.getByLabel('Bot teammates').selectOption('1');
   await expect(page.locator('#setup-team')).toContainText('Bot · Gray');
   await page.getByRole('button',{name:'Start match',exact:true}).click();

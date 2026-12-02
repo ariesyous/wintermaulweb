@@ -105,6 +105,7 @@ test('double-click selects every visible matching tower and keeps group spending
   await placeAt(page,'1',-11,17);
   await fastPlay(page);
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:40_000});
+  await page.getByRole('button',{name:'Change game speed'}).click();
   await page.keyboard.press('Escape');
   for (let i=0;i<5;i++) await page.getByRole('button',{name:'Zoom in'}).click();
   const p = await towerPosition(page,-3,0,2.15);
@@ -113,8 +114,14 @@ test('double-click selects every visible matching tower and keeps group spending
   await page.locator('#card-arrow').click();
   await expect(page.locator('#upgrade-all')).toHaveText('Upgrade all 18 to Arrow Tower · 90 gold');
   await expect(page.locator('#upgrade-all')).toBeDisabled();
-  await page.locator('#build-action').click();
-  await expect(page.locator('#gold')).toHaveText('40');
+  // Read the price in the same click so a wave bounty cannot change the balance between assertions.
+  const spent = await page.locator('#build-action').evaluate(button => {
+    const gold = document.getElementById('gold')!;
+    const before = Number(gold.textContent);
+    (button as HTMLButtonElement).click();
+    return before-Number(gold.textContent);
+  });
+  expect(spent).toBe(5);
   await page.getByRole('button',{name:'Fit lane in view'}).click();
   await expect(page.locator('#selected-group strong')).toHaveText('18 towers selected');
   await page.locator('#sell-action').click();
