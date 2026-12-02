@@ -1,123 +1,169 @@
-import { GRAY_LANE, isGrayWalkCell } from './reference';
+import { buildArea, contains, distance, laneIds, lanes, pathingAt, type Checkpoint, type Lane, type LaneId, type Point } from './map';
+export { distance, shipPosition, warcraftPoint, worldPoint, type Point } from './map';
 
-export interface Point { x: number; z: number }
-interface Rect { minX: number; minY: number; maxX: number; maxY: number }
-
-const cell = GRAY_LANE.cellSize;
-const originY = (GRAY_LANE.bounds.minY + GRAY_LANE.bounds.maxY) / 2;
-export const worldPoint = (x: number, y: number): Point => ({ x: x / cell, z: (y - originY) / cell });
-export const warcraftPoint = (p: Point) => ({ x: p.x * cell, y: p.z * cell + originY });
-const center = (r: Rect) => worldPoint((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2);
-export const entrance = center(GRAY_LANE.spawn);
-export const checkpoints = [...GRAY_LANE.checkpoints.map(center), center(GRAY_LANE.boarding)];
-const triggerRects = [...GRAY_LANE.checkpoints, GRAY_LANE.boarding].map(r => ({
-  min: worldPoint(r.minX,r.minY), max: worldPoint(r.maxX,r.maxY),
-}));
-export function enteredCheckpoint(p: Point, stage: number): boolean {
-  const {min,max} = triggerRects[stage];
-  return p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z;
-}
-export const shipPosition = worldPoint(GRAY_LANE.ship.x, GRAY_LANE.ship.y);
-export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
-
-const low = worldPoint(GRAY_LANE.bounds.minX, GRAY_LANE.bounds.minY);
-const high = worldPoint(GRAY_LANE.bounds.maxX, GRAY_LANE.bounds.maxY);
-const width = high.x - low.x;
-const height = high.z - low.z;
-const size = width * height;
-const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
-const indexAt = (p: Point) => clamp(Math.floor(p.z - low.z), height - 1) * width + clamp(Math.floor(p.x - low.x), width - 1);
-const positionAt = (index: number): Point => ({
-  x: low.x + (index % width) + 0.5,
-  z: low.z + Math.floor(index / width) + 0.5,
-});
-
-const neighbors: number[][] = Array.from({ length: size }, (_, i) => {
-  const result: number[] = [];
-  if (i >= width) result.push(i - width);
-  if (i % width > 0) result.push(i - 1);
-  if (i % width < width - 1) result.push(i + 1);
-  if (i < size - width) result.push(i + width);
-  return result;
-});
-const terrain = Uint8Array.from({ length: size }, (_, i) => {
-  const wc = warcraftPoint(positionAt(i));
-  return isGrayWalkCell(wc.x, wc.y) ? 0 : 1;
-});
-
+// The legacy solo campaign uses Gray's one entrance.
+export const entrance = lanes.gray.routes[0][0].center;
+export const checkpoints = lanes.gray.routes[0].slice(1).map(node => node.center);
 export function overlaps(a: Point, b: Point): boolean {
   return Math.abs(a.x - b.x) < 2 && Math.abs(a.z - b.z) < 2;
 }
 
-function distanceField(blocked: Uint8Array, target: Point): Int16Array {
-  const field = new Int16Array(size).fill(-1);
-  const destination = indexAt(target);
-  if (blocked[destination]) return field;
-  const queue = new Int16Array(size);
-  let read = 0;
-  let write = 1;
-  queue[0] = destination;
-  field[destination] = 0;
-  while (read < write) {
-    const current = queue[read++];
-    for (const next of neighbors[current]) {
-      if (blocked[next] || field[next] >= 0) continue;
-      field[next] = field[current] + 1;
-      queue[write++] = next;
-    }
-  }
-  return field;
-}
-
-// Each checkpoint has a reverse distance field shared by every creep heading there.
-export class LaneRoutes {
-  private readonly fields: Int16Array[];
-  readonly remainingAfter = checkpoints.map(() => 0);
-  constructor(footprints: readonly Point[]) {
-    const blocked = terrain.slice();
+// The original anti-block grid covers one construction area. Its entrance and exit
+// approach the nearest boundary cell, including when the next region is outside it.
+class Maze {
+  private readonly width: number;
+  private readonly height: number;
+  private readonly blocked: Uint8Array;
+  private readonly fields = new Map<number, Int16Array>();
+  constructor(private lane: Lane, footprints: readonly Point[]) {
+    const bounds = lane.bounds;
+    this.width = bounds.maxX - bounds.minX;
+    this.height = bounds.maxZ - bounds.minZ;
+    this.blocked = Uint8Array.from({length: this.width * this.height}, (_, i) => {
+      const p = this.point(i);
+      return pathingAt(p.x,p.z) === '#' ? 1 : 0;
+    });
     for (const p of footprints) {
-      for (const dx of [-0.5, 0.5]) {
-        for (const dz of [-0.5, 0.5]) blocked[indexAt({ x: p.x + dx, z: p.z + dz })] = 1;
+      for (const dx of [-.5,.5]) for (const dz of [-.5,.5]) {
+        this.blocked[this.index(p.x+dx,p.z+dz)] = 1;
       }
     }
-    this.fields = checkpoints.map(target => distanceField(blocked, target));
-    for (let stage = checkpoints.length - 2; stage >= 0; stage--) {
-      let from = checkpoints[stage];
-      let length = this.remainingAfter[stage+1];
-      for (const p of this.path(from,stage+1)) { length += distance(from,p); from = p; }
-      this.remainingAfter[stage] = length;
+  }
+  private index(x: number, z: number) {
+    const b = this.lane.bounds;
+    return Math.max(0,Math.min(this.height-1,Math.floor(z-b.minZ))) * this.width
+      + Math.max(0,Math.min(this.width-1,Math.floor(x-b.minX)));
+  }
+  private point(i: number): Point {
+    const b = this.lane.bounds;
+    return {x:b.minX + i % this.width + .5, z:b.minZ + Math.floor(i/this.width) + .5};
+  }
+  private neighbors(i: number) {
+    const result: number[] = [];
+    if (i >= this.width) result.push(i-this.width);
+    if (i % this.width > 0) result.push(i-1);
+    if (i % this.width < this.width-1) result.push(i+1);
+    if (i < this.blocked.length-this.width) result.push(i+this.width);
+    return result;
+  }
+  private field(target: Point): Int16Array {
+    const dest = this.index(target.x,target.z);
+    const cached = this.fields.get(dest);
+    if (cached) return cached;
+    const field = new Int16Array(this.blocked.length).fill(-1);
+    this.fields.set(dest,field);
+    if (this.blocked[dest]) return field;
+    const queue = new Int16Array(field.length);
+    queue[0] = dest;
+    field[dest] = 0;
+    let end = 1;
+    for (let n=0; n<end; n++) {
+      const current = queue[n];
+      for (const next of this.neighbors(current)) {
+        if (this.blocked[next] || field[next] >= 0) continue;
+        field[next] = field[current]+1;
+        queue[end++] = next;
+      }
     }
+    return field;
   }
-
-  steps(p: Point, stage: number): number { return this.fields[stage][indexAt(p)]; }
-
-  get open(): boolean {
-    return [entrance, ...checkpoints.slice(0, -1)].every((p, i) => this.steps(p, i) >= 0);
-  }
-
-  path(p: Point, stage: number): Point[] {
-    const field = this.fields[stage];
-    let i = indexAt(p);
+  steps(from: Point, to: Point) { return this.field(to)[this.index(from.x,from.z)]; }
+  path(from: Point, to: Point): Point[] {
+    const field = this.field(to);
+    let i = this.index(from.x,from.z);
     if (field[i] < 0) return [];
-    const path = [positionAt(i)];
+    const path = [this.point(i)];
     let previousDirection = 0;
     while (field[i] > 0) {
-      const next = neighbors[i].find(n => field[n] === field[i] - 1)!;
-      const direction = next - i;
-      if (previousDirection === direction) path.pop();
-      path.push(positionAt(next));
-      previousDirection = direction;
+      const next = this.neighbors(i).find(n => field[n] === field[i]-1)!;
+      if (next-i === previousDirection) path.pop();
+      previousDirection = next-i;
+      path.push(this.point(next));
       i = next;
     }
-    path.push(checkpoints[stage]);
+    path.push(to);
     return path;
   }
+}
 
-  fullPath(): Point[] {
-    const path = [entrance];
-    for (let stage = 0; stage < checkpoints.length; stage++) {
-      path.push(...this.path(path[path.length - 1], stage));
+const emptyMazes = new Map(laneIds.map(id => [id,new Maze(lanes[id],[])]));
+const walkingLinks = new Map<Checkpoint,Checkpoint>();
+for (const id of laneIds) for (const chain of lanes[id].routes) {
+  for (let i=0; i<chain.length-1; i++) if (!chain[i].teleport) walkingLinks.set(chain[i],chain[i+1]);
+}
+export class LaneRoutes {
+  private readonly mazes = new Map(emptyMazes);
+  private readonly remaining: number[][];
+  readonly chains: Checkpoint[][];
+  // Reject walls even in an unoccupied downstream position.
+  readonly open: boolean;
+
+  constructor(footprints: readonly Point[], lane: Lane = lanes.gray) {
+    const occupied = new Map<LaneId,Point[]>();
+    for (const p of footprints) {
+      const area = buildArea(p);
+      if (!area) continue;
+      const tiles = occupied.get(area.id) ?? [];
+      tiles.push(p);
+      occupied.set(area.id, tiles);
     }
-    return path;
+    for (const [id,tiles] of occupied) this.mazes.set(id,new Maze(lanes[id],tiles));
+    this.chains = lane.routes;
+    this.open = true;
+    for (const [from,to] of walkingLinks) {
+      if (occupied.has(to.lane) && this.mazes.get(to.lane)!.steps(from.center,to.center) < 0) {
+        this.open = false;
+        break;
+      }
+    }
+    this.remaining = this.chains.map(chain => {
+      const lengths = chain.slice(1).map(() => 0);
+      for (let i = lengths.length-2; i >= 0; i--) {
+        const from = chain[i+1], to = chain[i+2];
+        let length = lengths[i+1], previous = from.center;
+        if (!from.teleport) for (const p of this.mazes.get(to.lane)!.path(previous,to.center)) {
+          length += distance(previous,p);
+          previous = p;
+        }
+        lengths[i] = length;
+      }
+      return lengths;
+    });
+  }
+  node(stage: number, branch = 0) { return this.chains[branch][stage+1]; }
+  entered(p: Point, stage: number, branch = 0) { return contains(this.node(stage,branch).bounds,p); }
+  steps(p: Point, stage: number, branch = 0) {
+    const node = this.node(stage,branch);
+    return this.mazes.get(node.lane)!.steps(p,node.center);
+  }
+  path(p: Point, stage: number, branch = 0) {
+    const node = this.node(stage,branch);
+    return this.mazes.get(node.lane)!.path(p,node.center);
+  }
+  remainingAfter(stage: number, branch: number, flying: boolean) {
+    if (!flying) return this.remaining[branch][stage];
+    const chain = this.chains[branch];
+    let length = 0;
+    for (let i=stage+1; i<chain.length-1; i++) {
+      if (!chain[i].teleport) length += distance(chain[i].center,chain[i+1].center);
+    }
+    return length;
+  }
+  // Separate polylines at each teleport so the map never shows a walk across a cliff.
+  segments(flying: boolean): Point[][] {
+    const lines: Point[][] = [];
+    const drawn = new Set<string>();
+    for (const [branch,chain] of this.chains.entries()) {
+      let line: Point[] | undefined;
+      for (let i=1; i<chain.length; i++) {
+        const from = chain[i-1].center, to = chain[i].center;
+        const key = [from.x,from.z,to.x,to.z].join(',');
+        if (chain[i-1].teleport || drawn.has(key)) { line = undefined; continue; }
+        drawn.add(key);
+        if (!line) { line = [from]; lines.push(line); }
+        line.push(...(flying ? [to] : this.path(from,i-1,branch)));
+      }
+    }
+    return lines;
   }
 }

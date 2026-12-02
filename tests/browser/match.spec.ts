@@ -62,7 +62,7 @@ test('inspect, build, upgrade, sell, lose two undefended waves, and restart', as
   await field.click({button:'right'});
   await expect(page.getByRole('dialog')).toContainText('Ship overrun');
   await page.getByRole('dialog').getByRole('button',{name:'Play again'}).click();
-  const intro = page.getByRole('dialog',{name:'Defend the Gray Lane'});
+  const intro = page.getByRole('dialog',{name:'Defend the ship'});
   await expect(intro.getByRole('radio',{name:'Human Town Hall'})).toBeChecked();
   await intro.getByRole('radio',{name:'Orc Stronghold'}).check();
   await intro.getByRole('button',{name:'Start match',exact:true}).click();
@@ -94,18 +94,15 @@ test('a Human defense advances past Wind Riders to the midgame forecast', async 
 // real pointer hits the model. Playwright sends the browser's actual click pair.
 async function towerPosition(page: Page,x: number,z: number,zoom=1) {
   const rect = (await page.locator('#battle-canvas').boundingBox())!;
-  const horizontal = Math.hypot(51,25), length = Math.hypot(horizontal,57);
-  const scale = rect.height*zoom/Math.max(29,57*rect.height/rect.width);
-  const right = (25*x+51*(z+2.5))/horizontal;
-  const up = (-51*x+25*(z+2.5))*57/(horizontal*length) + 1.1*horizontal/length;
-  return {x:rect.x+rect.width/2+right*scale,y:rect.y+rect.height/2-up*scale};
+  const scale = rect.height*zoom/Math.max(54,34*rect.height/rect.width);
+  return {x:rect.x+rect.width/2+x*scale,y:rect.y+rect.height/2-(z+2.5)*scale};
 }
 
 test('double-click selects every visible matching tower and keeps group spending explicit', async ({page}) => {
   await openLane(page);
   for (const z of [-4,0,4]) for (const x of [-6,-3,0,3,6,9]) await placeAt(page,'1',x,z);
   await placeAt(page,'3',3,-10);
-  await placeAt(page,'1',-11,-16);
+  await placeAt(page,'1',-11,17);
   await fastPlay(page);
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:40_000});
   await page.keyboard.press('Escape');

@@ -1,6 +1,6 @@
 # Wintermaulweb
 
-Wintermaulweb brings the single-player Human defense of Gray lane to a desktop browser with Babylon.js, TypeScript, and Vite. The campaign opens with Wisps and ends with Archimonde on wave 35.
+Wintermaulweb uses the full Warcraft Maul Reimagined v4.3.2 battlefield. The milestones below record the original solo Gray campaign, which opened with Wisps and ended with Archimonde on wave 35.
 
 ## Opening five-wave build sequence
 
@@ -74,4 +74,4 @@ The first alternative to Human Town Hall is **Orc Stronghold**. The supplied Bet
 - **Combat.** Berserk, Pulverize, the Chieftain’s allied attack-speed aura, Rexxar’s three player-cast companions, Rokhan’s bouncing glaive and five-second wards, and Thrall’s forked lightning run in the match simulation. Mobile companions automatically engage enemies in acquisition range. The Orc replay sells the opening defense before wave 11, rebuilds around Rokhan, and defeats Archimonde with earned gold. [Orc regression checks](tests/orcs.test.ts) · [Build orders](tests/winning-orders.ts)
 - **Audio.** Generate the combat recordings once with ElevenLabs, then serve the finished clips with the game. Separate arrow, cannon, lightning, and death recordings follow actual launch, impact, bounce, and death events. The speaker, pause, and mute controls are exercised in Chromium. [Recording prompts](scripts/combat-prompts.json) · [Browser audio check](tests/browser/audio.spec.ts)
 
-Bonus waves 36–37, further races and their shops, connected lanes, and multiplayer remain future milestones.
+The v4.3.2 battlefield now connects all 13 defender positions to the ship. A solo match opens the selected defender's entrances. Multiplayer can assign peers to these same positions. Bonus waves 36–37 and further races and their shops remain future milestones.

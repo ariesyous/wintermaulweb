@@ -1,6 +1,6 @@
 import {
   CLASSIC, DAMAGE_MULTIPLIERS, HUMAN_BUILDER, WAVES,
-  armorDamageFactor, classicWaveReward, isGrayBuildCenter, leakLives, sellRefund,
+  armorDamageFactor, classicWaveReward, leakLives, sellRefund,
 } from './reference';
 import { RACES, TOWERS, blueprintCost, buildPath, weaponFor, weaponStyle, type HumanTowerId, type RaceId, type TowerAttack, type TowerId } from './towers';
 import { allies, type Companion } from './orcs';
@@ -11,7 +11,8 @@ import { bash, emperorRally, jokerRally, monsoon } from './forest-trolls';
 import { moonstorm, starburn, starfall, starWave } from './galaxy';
 import { acidBomb, goblinAllies, mine, mirrorImage, pocketFactory, rocketBarrage, rocketVolley, sapperBlast } from './goblins';
 import type { WaveId } from './waves';
-import { LaneRoutes, checkpoints, distance, enteredCheckpoint, entrance, overlaps, warcraftPoint, worldPoint, type Point } from './lane';
+import { LaneRoutes, overlaps } from './lane';
+import { canBuildOnTerrain, distance, lanes, mapBounds, type Lane, type LaneId, type Point } from './map';
 
 export type TowerKind = TowerId;
 export type CreepKind = WaveId;
@@ -39,6 +40,7 @@ export interface Summon extends Point {
   id:number; owner:number; kind:SummonKind; home:Point; expires:number; nextAttack:number; heading:number; moving:boolean;
 }
 export interface Creep extends Point {
+  branch: number;
   id: number; kind: CreepKind; hp: number; maxHp: number; stage: number;
   path: Point[]; next: number; heading: number;
   poison: {expires:number; pulse:number}[];
@@ -90,7 +92,7 @@ function move(p: Point, target: Point, amount: number): number {
 }
 
 export class Match {
-  gold: number = CLASSIC.startingGold;
+  gold: number;
   lives: number = CLASSIC.startingLives;
   lumber = 0;
   bossBoarded = false;
@@ -112,8 +114,9 @@ export class Match {
   shockwaves: Shockwave[] = [];
   storms: Storm[] = [];
   heldFootprints: Point[] = [];
-  builder = { ...worldPoint(HUMAN_BUILDER.start.x, HUMAN_BUILDER.start.y), heading: 0, moving: false };
-  routes = new LaneRoutes([]);
+  readonly lane: Lane;
+  builder: Point & {heading: number; moving: boolean};
+  routes: LaneRoutes;
   routeRevision = 0;
   notice = '';
   noticeSerial = 0;
@@ -122,10 +125,17 @@ export class Match {
   private seed: number;
   private goal?: Point;
 
-  constructor(seed = 51401, readonly race: RaceId = 'human') { this.seed = seed >>> 0; }
+  constructor(seed = 51401, readonly race: RaceId = 'human', position: LaneId = 'gray') {
+    this.seed = seed >>> 0;
+    this.lane = lanes[position];
+    this.gold = this.lane.startingGold;
+    this.builder = {...this.lane.center, heading: 0, moving: false};
+    this.routes = new LaneRoutes([], this.lane);
+  }
 
   get faction() { return RACES[this.race]; }
   get wave() { return WAVES[this.waveIndex]; }
+  get waveCount() { return this.wave.count * this.lane.routes.length; }
   get ended() { return this.phase === 'complete' || this.phase === 'defeat'; }
   get secondsLeft() { return Math.ceil(this.prepareTicks / HZ); }
   get clearedWaves() { return this.phase === 'complete' ? WAVES.length : this.waveIndex; }
@@ -137,28 +147,27 @@ export class Match {
   }
 
   private updateRoutes() {
-    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints]);
+    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints], this.lane);
     this.routeRevision++;
     if (!this.wave.flying) for (const c of this.creeps) this.repath(c);
   }
 
   private repath(c: Creep) {
-    c.path = this.wave.flying ? [checkpoints[c.stage]] : this.routes.path(c, c.stage);
+    c.path = this.wave.flying ? [this.routes.node(c.stage,c.branch).center] : this.routes.path(c,c.stage,c.branch);
     c.next = 0;
   }
 
   private checkFootprint(p: Point, except?: Tower): Result {
-    const wc = warcraftPoint(p);
-    if (!Number.isInteger(p.x) || !Number.isInteger(p.z) || !isGrayBuildCenter(wc.x, wc.y))
+    if (!canBuildOnTerrain(p))
       return no('Build on open ground and keep the checkpoints clear.');
     if (this.towers.some(t => t !== except && overlaps(t, p))) return no('A tower already occupies this spot.');
     const replacingHeld = this.heldFootprints.some(h => h.x === p.x && h.z === p.z);
     if (this.heldFootprints.some(h => overlaps(h, p) && (h.x !== p.x || h.z !== p.z)))
       return no('A sold tower still holds this footprint until the creeps pass.');
     if (!replacingHeld && this.creeps.some(c => distance(c, p) <= CLASSIC.antiJuggleRadius / 64)) return no('A creep is too close to build here.');
-    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p]);
-    if (!trial.open || (!this.wave.flying && this.creeps.some(c => trial.steps(c, c.stage) < 0)))
-      return no('This tower would block the route. Leave a way through both checkpoints.');
+    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p], this.lane);
+    if (!trial.open || (!this.wave.flying && this.creeps.some(c => trial.steps(c, c.stage, c.branch) < 0)))
+      return no('This tower would block the route. Leave a way through the checkpoints.');
     return yes('Ready to build');
   }
 
@@ -187,7 +196,8 @@ export class Match {
 
   moveBuilder(p: Point): Result & { destination?: Point } {
     if (this.ended) return no('The match has ended.');
-    this.goal = { x: Math.min(12, Math.max(-12, p.x)), z: Math.min(19, Math.max(-19, p.z)) };
+    this.goal = {x: Math.max(mapBounds.minX, Math.min(mapBounds.maxX, p.x)),
+      z: Math.max(mapBounds.minZ, Math.min(mapBounds.maxZ, p.z))};
     return { ok: true, text: 'Builder moving.', destination: this.goal };
   }
 
@@ -269,8 +279,8 @@ export class Match {
   private releaseFootprints() {
     for (const held of [...this.heldFootprints]) {
       const rest = this.heldFootprints.filter(h => h !== held);
-      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest]);
-      if (!this.wave.flying && this.creeps.some(c => trial.steps(c, c.stage) < this.routes.steps(c, c.stage))) continue;
+      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest], this.lane);
+      if (!this.wave.flying && this.creeps.some(c => trial.steps(c,c.stage,c.branch) < this.routes.steps(c,c.stage,c.branch))) continue;
       this.heldFootprints = rest;
       this.updateRoutes();
     }
@@ -332,13 +342,15 @@ export class Match {
   }
 
   private spawn() {
-    const c: Creep = {
-      ...entrance, id: this.nextId++, kind: this.wave.id, hp: this.wave.hp, maxHp: this.wave.hp,
-      stage: 0, next: 0, path: [], heading: Math.PI, poison: [], frostUntil: 0, coldUntil: 0,
-    };
-    this.repath(c);
-    this.creeps.push(c);
-    this.spawned++;
+    for (const [branch,chain] of this.lane.routes.entries()) {
+      const c: Creep = {
+        ...chain[0].center, branch, id: this.nextId++, kind: this.wave.id, hp: this.wave.hp, maxHp: this.wave.hp,
+        stage: 0, next: 0, path: [], heading: Math.PI, poison: [], frostUntil: 0, coldUntil: 0,
+      };
+      this.repath(c);
+      this.creeps.push(c);
+      this.spawned++;
+    }
     this.nextSpawn = this.tick + Math.round(CLASSIC.spawnInterval * HZ);
   }
 
@@ -349,11 +361,16 @@ export class Match {
       const frost = (this.tick < c.frostUntil ? .75 : 1) * (this.tick < c.coldUntil ? .75 : 1);
       const slow = c.poison.length ? .7 : 1;
       let amount = Math.max(125,this.wave.speed * frost * slow) / 64 * dt;
-      while (amount > 0.000001 && c.stage < checkpoints.length) {
+      const stages = this.lane.routes[c.branch].length - 1;
+      while (amount > 0.000001 && c.stage < stages) {
         const target = c.path[c.next];
-        if (!target || enteredCheckpoint(c,c.stage)) {
+        if (!target || this.routes.entered(c,c.stage,c.branch)) {
+          const teleport = this.routes.node(c.stage,c.branch).teleport;
           c.stage++;
-          if (c.stage < checkpoints.length) this.repath(c);
+          if (c.stage < stages) {
+            if (teleport) Object.assign(c,this.routes.node(c.stage,c.branch).center);
+            this.repath(c);
+          }
           continue;
         }
         const d = distance(c, target);
@@ -361,20 +378,17 @@ export class Match {
         amount = move(c, target, amount);
         if (distance(c, target) < 0.000001) c.next++;
       }
-      if (c.stage === checkpoints.length) {
+      if (c.stage === stages) {
         if (this.wave.category === 'boss') { this.bossBoarded = true; this.lives = 0; }
         else this.lives = Math.max(0, this.lives - leakLives(c.hp, c.maxHp, this.wave.category === 'champion'));
         this.leaks++;
       }
     }
-    this.creeps = this.creeps.filter(c => c.stage !== checkpoints.length);
+    this.creeps = this.creeps.filter(c => c.stage < this.lane.routes[c.branch].length - 1);
   }
 
   private remainingRoute(c: Creep): number {
-    let remaining = this.wave.flying ? 0 : this.routes.remainingAfter[c.stage];
-    if (this.wave.flying) for (let i = c.stage + 1; i < checkpoints.length; i++) {
-      remaining += distance(checkpoints[i-1],checkpoints[i]);
-    }
+    let remaining = this.routes.remainingAfter(c.stage,c.branch,this.wave.flying);
     let from: Point = c;
     for (let i = c.next; i < c.path.length; i++) {
       remaining += distance(from,c.path[i]);
@@ -771,7 +785,7 @@ export class Match {
   }
 
   private finishWave() {
-    this.lastReward = classicWaveReward(this.waveIndex + 1);
+    this.lastReward = classicWaveReward(this.waveIndex + 1, this.lane.id);
     this.gold += this.lastReward;
     if (this.waveIndex === 13) this.lumber++;
     this.shots = [];
@@ -806,11 +820,11 @@ export class Match {
     }
     if (this.phase === 'prepare' && --this.prepareTicks <= 0) this.startWave();
     if (this.phase !== 'wave') return;
-    if (this.spawned < this.wave.count && this.tick >= this.nextSpawn) this.spawn();
+    if (this.spawned < this.waveCount && this.tick >= this.nextSpawn) this.spawn();
     this.advanceCreeps();
     if (this.lives === 0) { this.phase = 'defeat'; return; }
     this.attack(report);
     if (this.heldFootprints.length && this.tick % (HZ * CLASSIC.antiJuggleInterval) === 0) this.releaseFootprints();
-    if (this.spawned === this.wave.count && this.creeps.length === 0) this.finishWave();
+    if (this.spawned === this.waveCount && this.creeps.length === 0) this.finishWave();
   }
 }

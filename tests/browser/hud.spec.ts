@@ -20,6 +20,7 @@ test('the minimap pans the playing field and fits the lane without issuing a bui
   const entry = page.locator('#entry-pin');
   await expect(entry).toBeVisible();
   const entryX = () => entry.evaluate(node => parseFloat(node.style.left));
+  const entryY = () => entry.evaluate(node => parseFloat(node.style.top));
   const homeX = await entryX();
   const map = page.locator('#minimap');
   const rect = (await map.boundingBox())!;
@@ -34,9 +35,10 @@ test('the minimap pans the playing field and fits the lane without issuing a bui
   await page.locator('#card-base').click();
   await map.click({position: {x: rect.width * .6, y: rect.height * .25}});
   await expect.poll(entryX).toBeLessThan(homeX - 50);
-  const movedX = await entryX();
+  const movedX = await entryX(), movedY = await entryY();
   await map.press('ArrowDown');
-  await expect.poll(entryX).toBeGreaterThan(movedX + 10);
+  await expect.poll(entryY).toBeLessThan(movedY - 10);
+  await expect.poll(entryX).toBeCloseTo(movedX, 0);
   await map.press('Home');
   await expect.poll(entryX).toBeCloseTo(homeX, 0);
   await expect(page.locator('#detail-label')).toHaveText('Placing blueprint');
@@ -53,6 +55,8 @@ test.describe('compact HUD', () => {
       await expectBattlefieldLayout(page);
       await page.getByRole('button', {name: 'Map controls', exact: true}).tap();
       await page.getByRole('button', {name: 'Zoom in', exact: true}).tap();
+      await page.getByRole('button', {name: 'Rotate camera right'}).tap();
+      await page.getByRole('button', {name: 'Tilt toward the horizon'}).tap();
       await page.getByRole('button', {name: 'Fit lane in view'}).tap();
       await page.getByRole('button', {name: 'Wave forecast'}).tap();
       await page.getByRole('button', {name: 'Inspect wave 5, Wind Rider'}).tap();

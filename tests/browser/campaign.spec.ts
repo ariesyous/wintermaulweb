@@ -15,6 +15,7 @@ async function controlClock(page: Page) {
     speed.click(); speed.click();
     const canvas = document.getElementById('battle-canvas')!;
     canvas.style.width = '320px'; canvas.style.height = '240px';
+    canvas.style.marginInline = 'auto'; // Keep the smaller replay field clear of the builder controls.
     let time = performance.now();
     let queue: FrameRequestCallback[] = [];
     Object.defineProperty(performance,'now',{configurable:true,value:() => time});
@@ -104,12 +105,9 @@ test('the production command cards and wave loop reach Archimonde, win, and rest
 
 async function selectOccupant(page:Page, x:number, z:number, kind:TowerId) {
   const rect=(await page.locator('#battle-canvas').boundingBox())!;
-  const horizontal=Math.hypot(51,25), length=Math.hypot(horizontal,57);
-  const scale=rect.height/Math.max(29,57*rect.height/rect.width);
-  const right=(25*x+51*(z+2.5))/horizontal;
-  const up=(-51*x+25*(z+2.5))*57/(horizontal*length);
-  for (const height of [.85,1.12,.55,0,1.44]) {
-    await page.mouse.click(rect.x+rect.width/2+right*scale,rect.y+rect.height/2-(up+height*horizontal/length)*scale);
+  const scale=rect.height/Math.max(54,34*rect.height/rect.width);
+  for (const dx of [0,.35,-.35,.6,-.6]) {
+    await page.mouse.click(rect.x+rect.width/2+(x+dx)*scale,rect.y+rect.height/2-(z+2.5)*scale);
     const selected=await page.locator('#focus-portrait').getAttribute('src');
     if (selected?.endsWith('/'+kind+'.png') && await page.locator('#sell-action').isVisible()) return;
   }

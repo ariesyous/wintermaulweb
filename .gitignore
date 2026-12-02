@@ -5,3 +5,4 @@ dist/
 test-results/
 playwright-report/
 .env.local
+*.[wW]3[xX]

@@ -20,7 +20,7 @@ import { Scene } from '@babylonjs/core/scene';
 import { createBattlefieldArt } from '../art/battlefield';
 import { animateTowerAttack, animateUnitModel, createBuilderModel, createCreepModel, createShipModel, createSummonModel, createTowerModel, foldFlightWings } from '../art/units';
 import { bloodlust } from '../game/outland';
-import { checkpoints, entrance, shipPosition, type Point } from '../game/lane';
+import { laneIds, lanes, mapBounds, mapSize, shipPosition, terrainHeight, type Lane, type Point } from '../game/map';
 import { TOWERS, isHumanTower, type RaceId } from '../game/towers';
 import { HZ, type CombatEvent, type DeathEvent, type Match, type TowerKind } from '../game/simulation';
 import { deathStyle } from '../art/deaths';
@@ -41,7 +41,7 @@ interface Actor {
 interface Corpse { root: TransformNode; meshes: ReturnType<TransformNode['getChildMeshes']> }
 const turnsToFire = (kind: TowerKind) => kind==='cannon' || kind==='siege-engine' || kind==='knight' || (!isHumanTower(kind) && !!TOWERS[kind].attack);
 const color = (hex: string) => Color3.FromHexString(hex);
-const vec = (p: Point, y = 0) => new Vector3(p.x, y, p.z);
+const vec = (p: Point, y = 0) => new Vector3(p.x, terrainHeight(p)+y, p.z);
 
 function paint(scene: Scene, name: string, hex: string, alpha = 1): StandardMaterial {
   const m = new StandardMaterial(name, scene);
@@ -75,7 +75,7 @@ function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
       const x = a.x + dx * until, z = a.z + dz * until;
       const base = positions.length / 3;
       for (const [forward, side] of [[-.32,-.31],[.08,-.31],[.39,0],[.08,.31],[-.32,.31],[.00,0]]) {
-        positions.push(x + dx * forward - dz * side, 0.085, z + dz * forward + dx * side);
+        positions.push(x + dx * forward - dz * side, terrainHeight({x,z})+.085, z + dz * forward + dx * side);
       }
       for (const j of [0,1,5,1,2,5,2,3,5,3,4,5]) indices.push(base + j);
     }
@@ -131,7 +131,10 @@ export class Battlefield {
   private orderTime = 0;
   private readonly selectionRings = new Map<number, Mesh>();
   private readonly focus = new Vector3(0, 0, -2.5);
-  private readonly direction = new Vector3(51, 57, -25);
+  private bearing = 0;
+  private inclination = 0;
+  private homeLane = lanes.red;
+  private readonly direction = new Vector3(0,80,0);
   private readonly routePaint: StandardMaterial;
   private readonly ghostPaint: StandardMaterial;
   private readonly shadowPaint: StandardMaterial;
@@ -145,7 +148,7 @@ export class Battlefield {
   private airRange: Mesh;
   private ghost?: TransformNode;
   private ghostKind?: TowerKind;
-  private route?: Mesh;
+  private routeMeshes: Mesh[] = [];
   private previousGame?: Match;
   private revision = -1;
   private airRoute = false;
@@ -155,7 +158,7 @@ export class Battlefield {
   gridVisible = false;
   routeVisible = true;
   viewCorners: Point[] = [];
-  routePath: Point[] = [];
+  routePaths: Point[][] = [];
 
   constructor(private canvas: HTMLCanvasElement, private input: Input) {
     this.engine = new Engine(canvas, true, { stencil: true, powerPreference: 'high-performance' }, false);
@@ -167,9 +170,9 @@ export class Battlefield {
     this.camera = new FreeCamera('Commander', this.focus.add(this.direction), scene);
     this.camera.mode = Camera.ORTHOGRAPHIC_CAMERA;
     this.camera.minZ = .1;
-    this.camera.maxZ = 260;
+    this.camera.maxZ = 1600;
     scene.activeCamera = this.camera;
-    this.camera.setTarget(this.focus);
+    this.camera.updateUpVectorFromRotation = true;
     const sky = new HemisphericLight('Icecrown sky', new Vector3(0,1,0), scene);
     sky.diffuse = color('#dbeaf1');
     sky.groundColor = color('#7b909a');
@@ -184,7 +187,7 @@ export class Battlefield {
     createBattlefieldArt(scene);
 
     this.ship = createShipModel(scene);
-    this.ship.position.copyFrom(vec(shipPosition,-1.06));
+    this.ship.position.set(shipPosition.x,-3.52,shipPosition.z);
     this.ship.rotation.y = -1.13;
     this.builderRing = ring(scene,'builder selection',.82,'#f5d794');
     this.orderMarker = groundOrderMarker(scene);
@@ -193,8 +196,11 @@ export class Battlefield {
     this.airRange = ring(scene,'air weapon range',1,'#b99de4');
     this.airRange.setEnabled(false);
     const lines: Vector3[][] = [];
-    for (let x = -12; x <= 12; x++) lines.push([new Vector3(x,.03,-19), new Vector3(x,.03,19)]);
-    for (let z = -19; z <= 19; z++) lines.push([new Vector3(-12,.03,z), new Vector3(12,.03,z)]);
+    for (const id of laneIds) {
+      const lane = lanes[id], b = lane.bounds;
+      for (let x=b.minX; x<=b.maxX; x++) lines.push([vec({x,z:b.minZ},.03),vec({x,z:b.maxZ},.03)]);
+      for (let z=b.minZ; z<=b.maxZ; z++) lines.push([vec({x:b.minX,z},.03),vec({x:b.maxX,z},.03)]);
+    }
     const grid = CreateLineSystem('building grid',{lines,useVertexAlpha:true},scene);
     grid.color = color('#4b727c');
     grid.alpha = .32;
@@ -240,10 +246,8 @@ export class Battlefield {
     this.engine.resize();
     const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
     if (!aspect) return;
-    // Run the lane up a portrait screen so the gate and harbor still fit at playing scale.
-    const portrait = aspect < 1;
-    this.direction.set(portrait ? 8 : 51, 57, portrait ? -56 : -25);
-    const vertical = (portrait ? Math.max(44, 28 / aspect) : Math.max(29, 57 / aspect)) / this.scale;
+    const b = this.homeLane.bounds;
+    const vertical = Math.max(b.maxZ-b.minZ+16, (b.maxX-b.minX+10)/aspect) / this.scale;
     this.camera.orthoTop = vertical / 2;
     this.camera.orthoBottom = -vertical / 2;
     this.camera.orthoRight = vertical * aspect / 2;
@@ -253,8 +257,17 @@ export class Battlefield {
   }
 
   private updateCamera() {
-    this.camera.position.copyFrom(this.focus.add(this.direction));
-    this.camera.setTarget(this.focus);
+    const pullback = Math.max(1,1/this.scale);
+    this.focus.y = terrainHeight(this.focus);
+    this.plane.d = -this.focus.y;
+    // Set the orientation directly. A look-at camera with world-up as its reference
+    // loses its bearing at the pole, exactly where an overhead view starts.
+    const horizontal = 80*Math.sin(this.inclination);
+    this.direction.set(-horizontal*Math.sin(this.bearing),80*Math.cos(this.inclination),-horizontal*Math.cos(this.bearing));
+    this.camera.position.copyFrom(this.focus.add(this.direction.scale(pullback)));
+    this.camera.rotation.set(Math.PI/2-this.inclination,this.bearing,0);
+    this.scene.fogStart = 99*pullback;
+    this.scene.fogEnd = 175*pullback;
     this.camera.getViewMatrix(true);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.viewCorners = [[0,0], [w,0], [w,h], [0,h]]
@@ -265,27 +278,49 @@ export class Battlefield {
   get cameraCenter(): Readonly<Point> { return this.focus; }
 
   panTo(point: Point) {
-    this.focus.x = Math.max(-15, Math.min(15, point.x));
-    this.focus.z = Math.max(shipPosition.z, Math.min(entrance.z, point.z));
+    this.focus.x = Math.max(mapBounds.minX, Math.min(mapBounds.maxX, point.x));
+    this.focus.z = Math.max(mapBounds.minZ, Math.min(mapBounds.maxZ, point.z));
     this.updateCamera();
   }
 
-  zoom(factor: number) { this.scale = Math.max(.76, Math.min(2.15,this.scale * factor)); this.resize(); }
+  zoom(factor: number) { this.scale = Math.max(.1, Math.min(2.15,this.scale * factor)); this.resize(); }
+  rotate(steps: number) {
+    this.bearing = (this.bearing + steps*Math.PI/12) % (2*Math.PI);
+    this.updateCamera();
+  }
+  tilt(steps: number) {
+    this.inclination = Math.max(0,Math.min(Math.PI/3,this.inclination + steps*Math.PI/12));
+    this.updateCamera();
+  }
+  fitMap() {
+    this.bearing = this.inclination = 0;
+    this.scale *= 2*Math.min(this.camera.orthoRight!,this.camera.orthoTop!)/(mapSize+6);
+    this.focus.set(mapBounds.minX+mapSize/2,0,mapBounds.minZ+mapSize/2);
+    this.resize();
+  }
   soundPan(at: Point): number {
     const view = this.camera.getViewMatrix().m;
     const horizontal = (at.x-this.focus.x)*view[0] + (at.z-this.focus.z)*view[8];
     return Math.max(-1,Math.min(1,horizontal/(this.camera.orthoRight || 1)));
   }
-  home() { this.focus.set(0,0,-2.5); this.scale = 1; this.resize(); }
+  home(lane: Lane = this.previousGame?.lane ?? lanes.red) {
+    this.homeLane = lane;
+    this.bearing = this.inclination = 0;
+    this.focus.set(lane.center.x,0,lane.center.z - (lane.id === 'gray' ? 2.5 : 0));
+    this.scale = 1;
+    this.resize();
+  }
   focusBuilder(game: Match) { this.focus.set(game.builder.x,0,game.builder.z); this.scale = 1.48; this.resize(); }
   markGround(at: Point) {
     this.orderTime = performance.now();
-    this.orderMarker.position.set(at.x,.14,at.z);
+    this.orderMarker.position.copyFrom(vec(at,.14));
     this.orderMarker.setEnabled(true);
   }
   private ground(clientX: number, clientY: number): Point | null {
     const rect = this.canvas.getBoundingClientRect();
-    return this.groundAt(clientX - rect.left, clientY - rect.top);
+    const x = clientX-rect.left, y = clientY-rect.top;
+    const ground = this.scene.pick(x,y,mesh => mesh.metadata?.mapTerrain === true)?.pickedPoint;
+    return ground ?? this.groundAt(x,y);
   }
   private groundAt(x: number, y: number): Point | null {
     const ray = this.scene.createPickingRay(x, y, null, this.camera);
@@ -370,7 +405,18 @@ export class Battlefield {
     });
     canvas.addEventListener('pointercancel', () => { down = undefined; box.hidden = true; lastClick = undefined; });
     canvas.addEventListener('pointerleave',() => { if (!down) this.input.hover(null); });
-    canvas.addEventListener('wheel', e => { e.preventDefault(); this.zoom(e.deltaY < 0 ? 1.12 : 1/1.12); }, {passive:false});
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const delta = e.deltaY || e.deltaX;
+      if (!delta) return;
+      // Trackpads send many small pixel deltas. A mouse wheel usually sends a whole notch.
+      const notch = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 3 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 1 : 100;
+      const steps = Math.max(-1,Math.min(1,delta/notch));
+      if (e.shiftKey) this.rotate(steps);
+      else if (e.altKey) this.tilt(steps);
+      else this.zoom(1.12 ** -steps);
+      if (this.input.placing()) this.input.hover(this.ground(e.clientX,e.clientY));
+    }, {passive:false});
   }
 
   setPreview(p: Point | null, kind: TowerKind | null, ok: boolean) {
@@ -419,7 +465,8 @@ export class Battlefield {
     }
     if (!this.gate) {
       const root = new TransformNode('Archimonde at the frostgate',this.scene);
-      root.position.set(entrance.x,0,entrance.z+.5);
+      const entrance = game.lane.routes[0][0].center;
+      root.position.copyFrom(vec(entrance));
       const doors = [-1,1].map(side => {
         const hinge = new TransformNode('gate hinge',this.scene);
         hinge.parent = root; hinge.position.x = side*1.8;
@@ -465,7 +512,7 @@ export class Battlefield {
       const style=deathStyle(e), side=e.id%2 ? -1 : 1;
       const fade=Math.min(1,(1-t)/.35);
       root.rotation.set(0,e.heading,0);
-      root.position.set(e.at.x,.04,e.at.z);
+      root.position.copyFrom(vec(e.at,.04));
       root.scaling.setAll(1.36);
       if (style==='spirit') {
         animateUnitModel(root,tick/HZ+e.id*.17);
@@ -508,16 +555,17 @@ export class Battlefield {
       for (const corpse of this.dying.values()) corpse.root.dispose();
       this.dying.clear();
       this.effects.reset();
+      this.gate?.root.dispose();
+      this.gate = undefined;
       this.orderMarker.setEnabled(false);
       this.revision = -1;
       this.previousGame = game;
     }
     if (this.revision !== game.routeRevision || this.airRoute !== game.wave.flying) {
-      this.route?.dispose();
+      for (const mesh of this.routeMeshes) mesh.dispose();
       this.airRoute = game.wave.flying;
-      const path = this.airRoute ? [entrance,...checkpoints] : game.routes.fullPath();
-      this.routePath = path;
-      this.route = routeArrows(this.scene,path,this.routePaint);
+      this.routePaths = game.routes.segments(this.airRoute);
+      this.routeMeshes = this.routePaths.map(path => routeArrows(this.scene,path,this.routePaint));
       const held = new Set<string>();
       for (const p of game.heldFootprints) {
         const key = `${p.x},${p.z}`;
@@ -532,13 +580,13 @@ export class Battlefield {
       for (const [key,marker] of this.heldTiles) if (!held.has(key)) { marker.dispose(); this.heldTiles.delete(key); }
       this.revision = game.routeRevision;
     }
-    this.route?.setEnabled(this.routeVisible);
+    for (const mesh of this.routeMeshes) mesh.setEnabled(this.routeVisible);
     this.renderGate(game);
     this.grid.setEnabled(this.gridVisible || !!this.ghostKind);
     const seconds = visualTick / HZ;
-    this.builder.position.set(game.builder.x,0,game.builder.z);
+    this.builder.position.copyFrom(vec(game.builder));
     this.builder.rotation.y = game.builder.heading;
-    this.builderRing.position.set(game.builder.x,0,game.builder.z);
+    this.builderRing.position.copyFrom(this.builder.position);
     this.builderRing.setEnabled(selected.length === 0);
     if (this.orderMarker.isEnabled()) {
       const progress = Math.min(1,(performance.now()-this.orderTime)/600);
@@ -558,7 +606,7 @@ export class Battlefield {
         if (!draft) this.contact(model,1.23);
         return model;
       });
-      actor.root.position.set(t.x,0,t.z);
+      actor.root.position.copyFrom(vec(t));
       const bloodlustScale = game.tick < (t.bloodlustUntil ?? 0) ? bloodlust.size : 1;
       const constructionHeight = t.work === 'building' ? .3 + .7 * (1 - t.remaining) : 1;
       actor.root.scaling.set(bloodlustScale,bloodlustScale*constructionHeight,bloodlustScale);
@@ -581,7 +629,7 @@ export class Battlefield {
         for (const mesh of model.getChildMeshes()) mesh.isPickable = false;
         return model;
       });
-      actor.root.position.set(unit.x,unit.kind === 'hawk' ? 1.1 : .02,unit.z);
+      actor.root.position.copyFrom(vec(unit,unit.kind === 'hawk' ? 1.1 : .02));
       actor.root.rotation.y = unit.heading;
       animateUnitModel(actor.root,seconds+unit.id*.17,unit.moving);
       live.add(unit.id);
@@ -593,7 +641,7 @@ export class Battlefield {
         model.scaling.setAll(1.36);
         return model;
       });
-      actor.root.position.set(c.x, game.wave.flying ? .95+.095*Math.sin(seconds*5.3+c.id) : .04, c.z);
+      actor.root.position.copyFrom(vec(c,game.wave.flying ? .95+.095*Math.sin(seconds*5.3+c.id) : .04));
       actor.root.rotation.y = c.heading;
       if (actor.hp!==undefined && c.hp<actor.hp) actor.hitAt=game.tick;
       actor.hp=c.hp;
@@ -652,7 +700,7 @@ export class Battlefield {
         marker = ring(this.scene,'tower selection',1.38,'#85fff2');
         this.selectionRings.set(t.id,marker);
       }
-      marker.position.set(t.x,0,t.z);
+      marker.position.copyFrom(vec(t));
     }
     const selectedTower = game.towers.find(t => t.id === selected[0]);
     const shown = this.tile.isEnabled() && this.ghostKind ? {p:this.tile.position,kind:this.ghostKind} :
@@ -660,14 +708,14 @@ export class Battlefield {
     const radius = shown ? (TOWERS[shown.kind].attack?.range ?? TOWERS[shown.kind].supportRange ?? 0) / 64 : 0;
     this.range.setEnabled(radius > 0);
     if (shown && radius) {
-      this.range.position.set(shown.p.x,0,shown.p.z);
+      this.range.position.copyFrom(vec(shown.p));
       this.range.scaling.set(radius,1,radius);
     }
     const airRadius = shown ? (TOWERS[shown.kind].secondaryAttack?.range ?? 0)/64 : 0;
     this.airRange.setEnabled(airRadius > 0);
-    if (shown && airRadius) { this.airRange.position.set(shown.p.x,.015,shown.p.z); this.airRange.scaling.set(airRadius,1,airRadius); }
+    if (shown && airRadius) { this.airRange.position.copyFrom(vec(shown.p,.015)); this.airRange.scaling.set(airRadius,1,airRadius); }
     this.scene.render();
-    this.pin('entry-pin',vec(entrance,1.7));
-    this.pin('ship-pin',vec(shipPosition,2.95));
+    this.pin('entry-pin',vec(game.lane.routes[0][0].center,1.7));
+    this.pin('ship-pin',this.ship.position.add(new Vector3(0,4,0)));
   }
 }

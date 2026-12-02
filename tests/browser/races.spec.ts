@@ -46,7 +46,7 @@ test('the Orc Peon builds, upgrades and fights, and switching races protects a l
   await expect(page.locator('#focus-portrait')).toHaveAttribute('src',/orc-berserker\.png/);
   await page.getByRole('button',{name:'Start wave',exact:true}).click();
   await picker.click();
-  const dialog = page.getByRole('dialog',{name:'Defend the Gray Lane'});
+  const dialog = page.getByRole('dialog',{name:'Defend the ship'});
   await dialog.getByRole('radio',{name:'Human Town Hall'}).check();
   await expect(dialog).toContainText('Starting a new match replaces your current defense.');
   await dialog.getByRole('button',{name:'Keep playing'}).click();

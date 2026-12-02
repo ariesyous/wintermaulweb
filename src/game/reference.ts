@@ -1,5 +1,5 @@
 /**
- * Single-player Gray lane, Humans, Classic Maul on Normal, waves 1–35.
+ * Combat reference for the browser's Classic Normal campaign, waves 1–35.
  * Coordinates, radii and movement/projectile speeds use native Warcraft units.
  * Durations use game seconds. Rectangles use the Warcraft x/y plane.
  *
@@ -7,7 +7,7 @@
  * and war3map.wpm in the archive below. The authors' source commit is also
  * recorded below. The release identifies itself as a build with local changes.
  */
-export const MAP_REFERENCE = {
+export const CAMPAIGN_REFERENCE = {
   title: 'Warcraft Maul: Reimagined v5.0.0',
   authors: 'runi95 & Promises',
   archive: 'WarcraftMaulReimagined-Beta14.1-5.0.0.w3x',
@@ -16,79 +16,15 @@ export const MAP_REFERENCE = {
   source: 'https://github.com/Promises/Warcraft-Maul-Reimagined/tree/b53c7fd104d239def33d7e89e35a58fd5c57b718',
 } as const;
 
-export interface MapRect {
-  readonly minX: number;
-  readonly minY: number;
-  readonly maxX: number;
-  readonly maxY: number;
-}
+import { buildArea, canBuildOnTerrain, worldPoint, type LaneId } from './map';
 
-/** WarcraftMaulSettings.setupCheckpoint, WorldMap.setupWorldCreatures and Ship. */
-export const GRAY_LANE = {
-  cellSize: 64,
-  bounds: { minX: -768, minY: -4864, maxX: 768, maxY: -2432 },
-  spawn: { minX: -160, minY: -2464, maxX: 160, maxY: -2144 },
-  checkpoints: [
-    { minX: -32, minY: -3104, maxX: 32, maxY: -3040 },
-    { minX: -32, minY: -4256, maxX: 32, maxY: -4192 },
-  ],
-  boarding: { minX: -768, minY: -4992, maxX: 768, maxY: -4800 },
-  ship: { x: 63, y: -5343.5 },
-} as const;
-
-/**
- * Static pathing from the 384×384 little-endian WPM, origin (-6144,-6144).
- * Each 64-unit maze cell covers four 32-unit WPM pixels which agree throughout
- * the Gray build area. All 24×38 cells are walkable (no 0x02 flag). These four
- * half-open rectangles are the 20 cells with the additional 0x08 no-build flag.
- * Their footprints protect the two waypoints and the lane's entry/exit.
- */
-const noBuildZones: readonly MapRect[] = [
-  { minX: -64, minY: -4864, maxX: 64, maxY: -4800 },
-  { minX: -64, minY: -4288, maxX: 64, maxY: -4160 },
-  { minX: -64, minY: -3136, maxX: 64, maxY: -3008 },
-  { minX: -320, minY: -2496, maxX: 320, maxY: -2432 },
-];
-
-/** Static walkability in the playable lane and its connected spawn and ship approaches. */
-export function isGrayWalkCell(x: number, y: number): boolean {
-  const bounds = GRAY_LANE.bounds;
-  if (y >= bounds.minY && y < bounds.maxY) {
-    return x >= bounds.minX && x < bounds.maxX;
-  }
-  if (y >= bounds.maxY && y < GRAY_LANE.spawn.maxY) {
-    return x >= -384 && x < 384;
-  }
-  return y >= GRAY_LANE.boarding.minY && y < bounds.minY && x >= -128 && x < 128;
-}
-
-/**
- * Legal on the empty terrain for a native Human tower. The center snaps to 64
- * units and its 128×128 footprint must fit. Occupancy, route connectivity
- * and active-wave anti-juggle checks belong to the simulation.
- */
+/** Native-coordinate entry point used by the recorded Gray campaign. */
 export function isGrayBuildCenter(x: number, y: number): boolean {
-  const { bounds, cellSize } = GRAY_LANE;
-  if (x % cellSize !== 0 || y % cellSize !== 0) return false;
-  const left = x - cellSize;
-  const right = x + cellSize;
-  const bottom = y - cellSize;
-  const top = y + cellSize;
-  if (left < bounds.minX || right > bounds.maxX || bottom < bounds.minY || top > bounds.maxY) {
-    return false;
-  }
-  return !noBuildZones.some(zone =>
-    left < zone.maxX && right > zone.minX && bottom < zone.maxY && top > zone.minY,
-  );
+  const p = worldPoint(x,y);
+  return buildArea(p)?.id === 'gray' && canBuildOnTerrain(p);
 }
 
-/**
- * Gray has one entrance. Choosing a race opens this player's spawn. Closed
- * lanes contribute no units. Normal scales both unit HP and armor by 100%
- * with round-to-nearest and assigns no random creep abilities.
- */
 export const CLASSIC = {
-  startingGold: 150,
   startingLives: 100,
   firstBuildSeconds: 90,
   betweenWaveSeconds: 20,
@@ -102,7 +38,6 @@ export const HUMAN_BUILDER = {
   name: 'J.I. Steinsland',
   speed: 400,
   flying: true,
-  start: { x: 0, y: -3648 },
 } as const;
 
 export { HUMAN_TOWERS } from './towers';
@@ -128,8 +63,8 @@ export function armorDamageFactor(armor: number): number {
 }
 
 /** Gray doubles the Classic round award. Completed waves 1–5 pay 34, 38, 42, 46, 50. */
-export function classicWaveReward(completedWave: number): number {
-  return 2 * (15 + 2 * completedWave);
+export function classicWaveReward(completedWave: number, position: LaneId = 'gray'): number {
+  return (position === 'gray' ? 2 : 1) * (15 + 2 * completedWave);
 }
 
 /** Boarding charges a fraction of five lives, or ten for a champion. */

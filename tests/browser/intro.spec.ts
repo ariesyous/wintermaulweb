@@ -3,7 +3,7 @@ import { RACES } from '../../src/game/towers';
 
 test('race selection waits for the player and a canceled restart returns to pause', async ({page}) => {
   await page.goto('/');
-  const intro = page.getByRole('dialog', {name:'Defend the Gray Lane'});
+  const intro = page.getByRole('dialog', {name:'Defend the ship'});
   const start = intro.getByRole('button', {name:'Start match', exact:true});
   await expect(start).toBeEnabled({timeout:30_000});
   await expect(intro.getByRole('radio')).toHaveCount(Object.keys(RACES).length);
@@ -40,7 +40,7 @@ test.describe('phone intro', () => {
 
   test('the last race and the start button are reachable on a small screen', async ({page}) => {
     await page.goto('/');
-    const intro = page.getByRole('dialog', {name:'Defend the Gray Lane'});
+    const intro = page.getByRole('dialog', {name:'Defend the ship'});
     await intro.getByRole('radio', {name:RACES.galaxy.name}).tap();
     await expect(intro.locator('#setup-race-name')).toHaveText('Galaxy');
     const start = intro.getByRole('button', {name:'Start match', exact:true});

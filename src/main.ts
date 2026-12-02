@@ -4,10 +4,10 @@ import { Match, HZ, blueprintCost, type CombatEvent, type TowerKind } from './ga
 import { CLASSIC, WAVES } from './game/reference';
 import { RACES, TOWERS, buildPath, type RaceId } from './game/towers';
 import { allies, companionKeys, type Companion } from './game/orcs';
-import { type Point } from './game/lane';
+import { laneIds, lanes, mapBounds, type LaneId, type Point } from './game/map';
 import { TowerSelection } from './game/selection';
 import type { Battlefield } from './view/battlefield';
-import { Minimap } from './view/minimap';
+import { Minimap, drawStartingPosition, laneAt, minimapPoint } from './view/minimap';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const icon = (name: string) => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
@@ -91,7 +91,7 @@ const openingNotes: Record<RaceId, readonly string[]> = {
   ],
 };
 
-let game = new Match();
+let game = new Match(undefined,'human','red');
 let board: Battlefield | undefined;
 let chosen: TowerKind = 'base';
 let armed: TowerKind | null = null;
@@ -114,9 +114,21 @@ const setup = el<HTMLDialogElement>('match-setup');
 const setupForm = el<HTMLFormElement>('setup-form');
 const setupStart = el<HTMLButtonElement>('setup-start');
 const preparationNote = `Your ${CLASSIC.firstBuildSeconds}-second build timer starts when you enter the lane.`;
-el('setup-resources').innerHTML = [
-  ['flag-pennant', WAVES.length+' waves'], ['coins', CLASSIC.startingGold+' starting gold'], ['shield-plus', CLASSIC.startingLives+' ship lives'],
-].map(([symbol,label]) => `<span>${icon(symbol)}${label}</span>`).join('');
+const setupPosition = el<HTMLSelectElement>('setup-position');
+const setupMap = el<HTMLCanvasElement>('setup-map');
+setupPosition.replaceChildren(...laneIds.map(id => new Option(lanes[id].name,id)));
+function previewPosition() {
+  const lane = lanes[setupPosition.value as LaneId];
+  drawStartingPosition(setupMap,lane);
+  el('setup-resources').innerHTML = [
+    ['flag-pennant', WAVES.length+' waves'], ['coins', lane.startingGold+' starting gold'], ['shield-plus', CLASSIC.startingLives+' ship lives'],
+  ].map(([symbol,label]) => `<span>${icon(symbol)}${label}</span>`).join('');
+}
+setupPosition.addEventListener('change',previewPosition);
+setupMap.addEventListener('click',event => {
+  const id = laneAt(minimapPoint(setupMap,event));
+  if (id) { setupPosition.value = id; previewPosition(); }
+});
 el('race-options').innerHTML = Object.entries(RACES).map(([id,race]) => `
   <label class="race-option">
     <input type="radio" name="race" value="${id}" aria-label="${race.name}" aria-describedby="specialty-${id}">
@@ -162,7 +174,7 @@ function arm(kind: TowerKind) {
   if (game.ended) { showEnd(); return; }
   if (!game.faction.catalog.includes(kind)) return;
   chosen = kind; armed = kind; selection.replace([]);
-  if (!cursor) cursor = {x:3,z:0};
+  if (!cursor) cursor = {x:game.lane.center.x+3, z:game.lane.center.z};
   canvas.focus({preventScroll:true});
   redraw();
 }
@@ -351,7 +363,7 @@ function refreshHUD() {
     text('gold',String(game.gold)); text('lives',String(game.lives)); text('wave-number',digits(game.waveIndex+1));
     text('lumber',String(game.lumber)); el('lumber-resource').hidden = game.lumber === 0;
     text('phase-name',paused ? 'Paused' : ({prepare:'Build phase',wave:game.wave.flying?'Air wave':'In combat',complete:'Lane held',defeat:'Defeated'} as const)[game.phase]);
-    text('phase-clock',game.phase === 'prepare' ? clock(game.secondsLeft) : game.phase === 'wave' ? `${game.wave.count - game.spawned + game.creeps.length} left` : `${game.kills} kills`);
+    text('phase-clock',game.phase === 'prepare' ? clock(game.secondsLeft) : game.phase === 'wave' ? `${game.waveCount - game.spawned + game.creeps.length} left` : `${game.kills} kills`);
     el('phase-name').parentElement!.classList.toggle('combat',game.phase === 'wave');
     el('speed-button').querySelector('span')!.textContent = speed+'×';
     el('pause-button').innerHTML = `${icon(paused?'play':'pause')}<span>${paused?'Resume':'Pause'}</span>`;
@@ -419,13 +431,14 @@ function showGuide() {
   const hasUpgrades = game.faction.direct.length < game.faction.catalog.length;
   const buildTip = hasUpgrades ? 'Select a finished tower to upgrade it for the next stage’s cost.' : openingNotes[game.race][0];
   showDialog('Classic Maul · '+game.faction.name,'Field guide',`
-    <p>Defend the ship through 35 waves. Ground enemies must pass both checkpoints. Wind Riders introduce air attacks on wave five. Archimonde ends the run if he boards alive.</p>
+    <p>Defend the ship through 35 waves. Creeps follow the original ${game.lane.name} route through checkpoints and onward to the ship. Click the minimap to follow a leak downstream. Wind Riders introduce air attacks on wave five. Archimonde ends the run if he boards alive.</p>
     <p>Choose any of the ${game.faction.catalog.length} ${game.faction.shortName} towers in the bottom panel. Each blueprint shows its full placement price. ${buildTip}</p>
     <div class="guide-controls">
       <div><span>Focus tower list / build shortcuts</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>
       <div><span>Select matching visible towers</span><kbd>Double-click / Ctrl-click</kbd></div><div><span>Add or remove a tower</span><kbd>Shift + click</kbd></div>
       <div><span>Box select / pan</span><kbd>Left-drag / middle-drag</kbd></div>
       <div><span>Move the camera on the minimap</span><kbd>Click or drag</kbd></div>
+      <div><span>Rotate / tilt the camera</span><kbd>Shift / Alt + scroll</kbd></div>
       <div><span>Move builder / focus fire</span><kbd>Right-click</kbd></div><div><span>Position / place by keyboard</span><kbd>Arrows / Enter</kbd></div>
       <div><span>Start wave / pause in combat</span><kbd>Space</kbd></div><div><span>Grid / route</span><kbd>G / R</kbd></div>
     </div><details class="roster"><summary>${game.faction.shortName} ${hasUpgrades ? 'tower tree' : 'towers'}</summary><p>Select a blueprint to place it.${hasUpgrades ? ' The price includes every required upgrade.' : ''}</p>
@@ -438,13 +451,13 @@ function showWave(i: number, fromGuide = false) {
   const w = WAVES[i];
   const note = openingNotes[game.race][i] ?? ({boss:'Kill Archimonde before he boards. Even one remaining hit point is enough to sink the ship.',
     air:'Flies directly between checkpoints. Keep air weapons in range of its flight path.',
-    champion:'Four champions follow the maze. Each survivor costs up to ten ship lives.',
-    regular:'Follows the maze through both checkpoints. Each survivor costs up to five ship lives.'})[w.category];
+    champion:'Each entrance sends four champions. Each survivor costs up to ten ship lives.',
+    regular:'Follows the checkpoints toward the ship. Each survivor costs up to five ship lives.'})[w.category];
   showDialog(`Wave ${digits(i+1)} · ${w.category === 'regular' ? 'Ground' : w.category}`,w.name,`
     <img class="dialog-unit" src="${asset(w.id)}" alt=""><p>${note}</p>
     <div class="dialog-stats"><div><span>Health per creep</span><strong>${w.hp}</strong></div>
     <div><span>Armor</span><strong>${w.armor} · ${w.armorType}</strong></div>
-    <div><span>Wave size</span><strong>${w.count}</strong></div><div><span>Kill bounty</span><strong>${w.bounty} gold</strong></div></div>`,
+    <div><span>Wave size</span><strong>${w.count * game.lane.routes.length}</strong></div><div><span>Kill bounty</span><strong>${w.bounty} gold</strong></div></div>`,
     fromGuide ? [{label:'Back to field guide',fn:showGuide},{label:'Return to match',fn:closeDialog,secondary:true}] : [{label:'Return to match',fn:closeDialog}]);
 }
 el('dialog-content').addEventListener('click',e => {
@@ -456,25 +469,26 @@ el('dialog-content').addEventListener('click',e => {
 function pause() {
   if (game.ended) { showEnd(); return; }
   if (dialog.open) { closeDialog(); return; }
-  showDialog('Gray Lane','Match paused',`<p>Wave ${game.waveIndex+1} of ${WAVES.length} · ${game.lives} ship lives · ${game.gold} gold</p>`,[
+  showDialog(game.lane.name+' Lane','Match paused',`<p>Wave ${game.waveIndex+1} of ${WAVES.length} · ${game.lives} ship lives · ${game.gold} gold</p>`,[
     {label:'Resume match',fn:closeDialog},{label:'Restart match',fn:openMatchSetup,secondary:true},
   ]);
 }
 function endTitle() { return game.phase === 'complete' ? 'The lane held' : 'Ship overrun'; }
 function showEnd() {
   const win = game.phase === 'complete';
-  showDialog('Gray Lane · Classic Maul',endTitle(),`
-    <p>${win?'Archimonde has fallen. The ship can sail.':game.bossBoarded?'Archimonde boarded the ship. The Gray defense has fallen.':'The ship has lost its last life. A longer maze gives your towers more time to fire.'}</p>
+  showDialog(game.lane.name+' Lane · Classic Maul',endTitle(),`
+    <p>${win?'Archimonde has fallen. The ship can sail.':game.bossBoarded?'Archimonde boarded the ship.':'The ship has lost its last life. A longer maze gives your towers more time to fire.'}</p>
     <div class="dialog-stats"><div><span>Waves cleared</span><strong>${game.clearedWaves} / ${WAVES.length}</strong></div>
     <div><span>Creeps defeated</span><strong>${game.kills}</strong></div><div><span>Ship lives</span><strong>${game.lives}</strong></div></div>`,
     [{label:'Play again',fn:openMatchSetup},{label:'View battlefield',fn:closeDialog,secondary:true}]);
 }
-function resetMatch(race: RaceId) {
+function resetMatch(race: RaceId, position: LaneId) {
   audioMix?.silence();
   setForecast(false);
   setMapTools(false);
-  game = new Match(undefined,race); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
-  lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(); closeDialog();
+  game = new Match(undefined,race,position); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
+  text('position-name',game.lane.name+' Lane');
+  lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(game.lane); closeDialog();
 }
 
 function previewSetupRace() {
@@ -488,6 +502,8 @@ function previewSetupRace() {
 
 function openMatchSetup() {
   setupRaces.value = game.race;
+  setupPosition.value = game.lane.id;
+  previewPosition();
   previewSetupRace();
   const replacing = matchStarted && !game.ended;
   el('setup-cancel').hidden = !matchStarted;
@@ -515,7 +531,7 @@ setupForm.addEventListener('submit',e => {
   const race = setupRaces.value as RaceId;
   setup.close();
   matchStarted = true;
-  resetMatch(race);
+  resetMatch(race,setupPosition.value as LaneId);
   canvas.focus({preventScroll:true});
 });
 
@@ -598,6 +614,11 @@ button('builder-focus',() => { board?.focusBuilder(game); selectBuilder(); });
 button('grid-button',() => {if (board) el('grid-button').setAttribute('aria-pressed',String(board.gridVisible = !board.gridVisible));});
 button('route-button',() => {if (board) el('route-button').setAttribute('aria-pressed',String(board.routeVisible = !board.routeVisible));});
 button('zoom-in',() => board?.zoom(1.2)); button('zoom-out',() => board?.zoom(1/1.2)); button('reset-view',() => board?.home());
+button('map-overview',() => board?.fitMap());
+button('rotate-left',() => board?.rotate(-1));
+button('rotate-right',() => board?.rotate(1));
+button('tilt-up',() => board?.tilt(-1));
+button('tilt-down',() => board?.tilt(1));
 window.addEventListener('keydown',e => {
   if (setup.open || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (dialog.open) { if (e.key.toLowerCase()==='p') closeDialog(); return; }
@@ -624,11 +645,11 @@ window.addEventListener('keydown',e => {
   else if (key === ' ' && !e.repeat) {e.preventDefault(); if (game.phase==='prepare') startWave(); else pause();}
   else if (armed && ['arrowleft','arrowright','arrowup','arrowdown','enter'].includes(key)) {
     e.preventDefault();
-    cursor ??= {x:3,z:0};
+    cursor ??= {x:game.lane.center.x+3,z:game.lane.center.z};
     if (key === 'enter') place(cursor,e.shiftKey);
     else {
-      cursor = {x:Math.max(-11,Math.min(11,cursor.x+(key==='arrowright'?1:key==='arrowleft'?-1:0))),
-        z:Math.max(-18,Math.min(18,cursor.z+(key==='arrowup'?1:key==='arrowdown'?-1:0)))};
+      cursor = {x:Math.max(mapBounds.minX+1,Math.min(mapBounds.maxX-1,cursor.x+(key==='arrowright'?1:key==='arrowleft'?-1:0))),
+        z:Math.max(mapBounds.minZ+1,Math.min(mapBounds.maxZ-1,cursor.z+(key==='arrowup'?1:key==='arrowdown'?-1:0)))};
       refreshPreview();
     }
   }
@@ -664,6 +685,7 @@ async function launch() {
         }
       },
     });
+    board.fitMap();
     await board.scene.whenReadyAsync();
     const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;

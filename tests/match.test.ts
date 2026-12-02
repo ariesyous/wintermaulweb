@@ -57,7 +57,7 @@ test('native placement count, construction, upgrades and build-phase refunds', (
   for (let x = -768; x <= 768; x += 64) {
     for (let y = -4864; y <= -2432; y += 64) if (isGrayBuildCenter(x,y)) allowed++;
   }
-  assert.equal(allowed, 819);
+  assert.equal(allowed, 803); // Measured from the four-by-four native pathing pixels per footprint in v4.3.2.
   const game = new Match();
   const t = game.build({x: 3, z: 0});
   step(game, 3);

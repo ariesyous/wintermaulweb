@@ -4,6 +4,7 @@ import { SpriteManager } from '@babylonjs/core/Sprites/spriteManager';
 import type { Scene } from '@babylonjs/core/scene';
 import { CELL, createCombatAtlas, Glyph } from '../art/combatAtlas';
 import { deathStyle } from '../art/deaths';
+import { terrainHeight } from '../game/map';
 import { rainOfFire } from '../game/outland';
 import { dazzle, kingsWrath } from '../game/dwarves';
 import { mine, rocketBarrage, rocketVolley } from '../game/goblins';
@@ -117,7 +118,7 @@ export class CombatEffects {
     }
     this.used++;
     sprite.cellIndex = glyph; sprite.isVisible = true;
-    sprite.position.set(p.x,p.y,p.z); sprite.width = width; sprite.height = height; sprite.angle = angle;
+    sprite.position.set(p.x,p.y+terrainHeight(p),p.z); sprite.width = width; sprite.height = height; sprite.angle = angle;
     sprite.color.set((tint>>16&255)/255,(tint>>8&255)/255,(tint&255)/255,clamp(alpha));
   }
   private line(a: Position, b: Position, thickness: number, tint: number, alpha: number) {

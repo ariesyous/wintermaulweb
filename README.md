@@ -1,6 +1,6 @@
 # Wintermaulweb
 
-A single-player browser adaptation of the Gray lane in Warcraft Maul Reimagined Beta14.1. Choose from ten races on Classic Normal, maze through two checkpoints, and defend the ship across 35 waves. Kill Archimonde before he boards.
+A single-player browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map. Choose one of 13 defender positions and ten races, build along the connected lanes, and defend the ship through the existing 35-wave Classic Normal campaign.
 
 [Play Wintermaulweb in your browser](https://ariesyous.github.io/wintermaulweb/). A desktop browser with WebGL and hardware acceleration is recommended.
 
@@ -15,7 +15,7 @@ npm run dev
 
 Open the local URL printed by Vite. A desktop browser with WebGL and hardware acceleration is recommended. The game serves its models, interface fonts, and scenery locally.
 
-The opening screen introduces Gray Lane and lets you compare all ten races and their opening towers. Choose a race and press **Start match** to begin with **150 gold, 100 ship lives, and 90 seconds to build**. During play, **Change race** beside the builder portrait pauses the match while you browse. Choose **Keep playing** to resume your defense or **Start new match** to begin again.
+Click a lane on the setup map or use **Starting position** to see its route to the ship. Red is selected on first launch. Blue and Yellow have two branches, and Gray is the final defender. Choose a race and press **Start match**. Gray opens with 150 gold and one entrance. Each other position opens with 100 gold and two entrances. All start with 100 ship lives and 90 seconds to build. During play, **Change race** opens setup. Choose **Keep playing** to resume or **Start new match** to switch race or position.
 
 Select the builder to see every tower for your race in the bottom panel. Each card shows its full placement price. For example, placing a Human Lightning Tower costs 20 gold for Base → Arrow → Lightning. An existing Arrow Tower can take that same upgrade for 10 gold. On smaller screens, scroll within the tower list.
 
@@ -35,14 +35,15 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Move the builder | Select the builder or its portrait, then right-click the ground. On a touchscreen, touch and hold the destination. Four green arrows mark the order on the ground |
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
 | Cancel placement | **Escape** or right-click |
-| Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll or use the minimap's zoom buttons. With the minimap focused, arrow keys pan and **Home** fits the lane |
+| Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll to zoom. **View full map** fits the battlefield. With the minimap focused, arrow keys pan and **Home** returns to your lane |
+| Rotate or tilt the camera | Matches open directly overhead with north up. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the starting angle |
 | Show the build grid or creep route | **G** or **R** |
 | Start a wave early | **Start wave** or **Space** during preparation |
 | Hear tower attacks, impacts, and enemy deaths | Click the **speaker** in the top bar. Click again to mute. |
 | Pause and restart | **P** or **Pause** |
 | Inspect upcoming enemies | Click a portrait in the wave forecast. On compact screens, open the flag button beside **Start wave** |
 
-Air waves arrive on 5, 15, 20, 25, and 30. Champion waves send four enemies worth up to ten ship lives each. Gray receives double round gold and earns one lumber after wave 14. On wave 35, Archimonde follows the ground route with 392,700 HP and 9 Hero armor. Boarding ends the match at any health.
+Each open entrance sends ten enemies on regular and air waves, four on champion waves, and one Archimonde on wave 35. A leak continues through downstream checkpoints and teleporters until it reaches the boarding region. Air waves arrive on 5, 15, 20, 25, and 30. Gray receives double round gold. Archimonde has 392,700 HP and 9 Hero armor. Any surviving Archimonde that boards ends the match.
 
 ## Test and build
 
@@ -83,8 +84,10 @@ The simulation advances in 30 fixed ticks per second and uses a seeded damage ro
 
 The Juvenile Phoenix and Warchief Thrall have zero object-data cooldown. The browser gives each one firing opportunity per simulation tick. Dalaran Guard has a 0.01-second cooldown and a 0.15-second damage point. Exact firing cadence for these weapons still needs comparison in the original Warcraft III client. The Tauren’s object-data melee attack can hit air. Its Pulverize ability targets ground.
 
-Lane bounds, pathing flags, wave definitions, tower stats, rewards, and leak rules come from the supplied map. Native Tidal Guardian defaults supply omitted object fields. The original map is credited to runi95 and Promises. [Milestone plan](PLAN.md) · [Beta14.1 map source](https://github.com/Promises/Warcraft-Maul-Reimagined/tree/b53c7fd104d239def33d7e89e35a58fd5c57b718) · [Native unit data](https://github.com/sumneko/w3x2lni/blob/master/data/enUS-1.27.1/prebuilt/Custom/unit.ini) · [Blizzard’s armor table](https://classic.battle.net/war3/basics/armorandweapontypes.shtml)
+The battlefield comes from the supplied `Warcraft_Maul_Reimagined_v4.3.2.w3x` (SHA-256 `71e93142515c288a19a8b99b0d388fa62dc654fe27ad97403dd179769e1f1b0d`). The importer reads `war3map.lua` for defender areas, entrance pairs, checkpoint links and teleporters, `war3map.wpm` for placement and pathing, and `war3map.w3e` and `war3map.doo` for terrain and scenery. To reproduce the browser data, unpack those four files to one directory and run `python scripts/import-map.py <directory>`. [Imported map](src/game/map-4.3.2.json)
 
-The towers, creatures, builder, ship, and their portraits were created for Wintermaulweb. The harbor uses two CC0 Quaternius models with winter coloring. Interface icons are Phosphor, with Barlow and Cinzel typefaces. [Quaternius dock](https://poly.pizza/m/XViKoBh2UN) · [Quaternius house](https://poly.pizza/m/I0IzdnH2iN)
+The ten playable race rosters, tower balance, wave definitions and base round rewards use the browser campaign's Beta14.1 reference. Native Tidal Guardian defaults supply omitted object fields. The original map is credited to runi95 and Promises. [Milestone plan](PLAN.md) · [Beta14.1 map source](https://github.com/Promises/Warcraft-Maul-Reimagined/tree/b53c7fd104d239def33d7e89e35a58fd5c57b718) · [Native unit data](https://github.com/sumneko/w3x2lni/blob/master/data/enUS-1.27.1/prebuilt/Custom/unit.ini) · [Blizzard’s armor table](https://classic.battle.net/war3/basics/armorandweapontypes.shtml)
+
+The towers, creatures, builder, ship, and their portraits were created for Wintermaulweb. The harbor uses a CC0 Quaternius dock with winter coloring. Interface icons are Phosphor, with Barlow and Cinzel typefaces. [Quaternius dock](https://poly.pizza/m/XViKoBh2UN)
 
 Project code is released under the [MIT license](LICENSE).

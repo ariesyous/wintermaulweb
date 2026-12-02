@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#18212b">
-  <meta name="description" content="Choose your race, build a maze, and defend the Gray lane through 35 waves of Classic Maul to face Archimonde.">
+  <meta name="description" content="Choose a defender position on the original Warcraft Maul Reimagined map. Build a maze and defend the ship through 35 waves.">
   <link rel="canonical" href="https://ariesyous.github.io/wintermaulweb/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ariesyous.github.io/wintermaulweb/">
-  <meta property="og:title" content="Wintermaulweb · Gray Lane">
-  <meta property="og:description" content="Choose your race, build a maze, and defend the Gray lane through 35 waves of Classic Maul to face Archimonde.">
+  <meta property="og:title" content="Wintermaulweb · Classic Maul">
+  <meta property="og:description" content="Choose a defender position on the original Warcraft Maul Reimagined map. Build a maze and defend the ship through 35 waves.">
   <meta property="og:image" content="https://ariesyous.github.io/wintermaulweb/social-share.jpg">
   <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
   <meta name="twitter:image" content="https://ariesyous.github.io/wintermaulweb/social-share.jpg">
   <meta name="twitter:image:alt" content="Archimonde looms over towers on a snowy battlefield beside the Wintermaulweb title.">
   <link rel="icon" href="%BASE_URL%crest.svg" type="image/svg+xml">
-  <title>Wintermaulweb · Gray Lane</title>
+  <title>Wintermaulweb · Classic Maul</title>
 </head>
 <body>
   <main class="game-screen">
@@ -45,7 +45,7 @@
     </header>
 
     <section class="battlefield" aria-label="Battlefield">
-      <canvas id="battle-canvas" tabindex="0" aria-label="Interactive Gray lane battlefield. Select a tower blueprint, then click open ground to build. Arrow keys move a blueprint and Enter places it."></canvas>
+      <canvas id="battle-canvas" tabindex="0" aria-label="Interactive Warcraft Maul battlefield. Select a tower blueprint, then click open ground to build. Arrow keys move a blueprint and Enter places it."></canvas>
       <div id="selection-box" hidden></div>
       <div class="builder-banner">
         <button id="select-builder" class="builder-frame" aria-label="Select Human Builder" title="Select Human Builder"><img id="builder-portrait" src="%BASE_URL%art/units/builder.png" alt=""></button>
@@ -66,15 +66,20 @@
     <footer class="command" aria-label="Command panel">
       <section class="map-panel" aria-labelledby="map-name">
         <div class="map-heading">
-          <h1 class="panel-title" id="map-name"><i class="ph ph-compass-rose"></i> Gray Lane</h1>
+          <h1 class="panel-title" id="map-name"><i class="ph ph-compass-rose"></i> <span id="position-name">Red Lane</span></h1>
           <button id="map-tools-toggle" class="small-icon" aria-label="Map controls" title="Map controls" aria-controls="map-tools" aria-expanded="false"><i class="ph ph-sliders-horizontal"></i></button>
         </div>
         <div class="map-instruments">
-          <canvas id="minimap" width="256" height="256" tabindex="0" aria-label="Gray Lane minimap. Click or drag to move the camera. Use the arrow keys to pan and Home to fit the lane." title="Click or drag to move the camera"></canvas>
+          <canvas id="minimap" width="256" height="256" tabindex="0" aria-label="Full map. Click or drag to move the camera. Use the arrow keys to pan and Home to return to your lane." title="Click or drag to move the camera"></canvas>
           <div class="map-tools" id="map-tools" role="group" aria-label="Map controls">
             <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><i class="ph ph-plus"></i></button>
             <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><i class="ph ph-minus"></i></button>
-            <button id="reset-view" aria-label="Fit lane in view" title="Fit lane in view"><i class="ph ph-corners-out"></i></button>
+            <button id="rotate-left" aria-label="Rotate camera left" title="Rotate left (Shift + scroll up)"><i class="ph ph-arrow-counter-clockwise"></i></button>
+            <button id="rotate-right" aria-label="Rotate camera right" title="Rotate right (Shift + scroll down)"><i class="ph ph-arrow-clockwise"></i></button>
+            <button id="tilt-up" aria-label="Tilt toward overhead" title="Tilt toward overhead (Alt + scroll up)"><i class="ph ph-caret-up"></i></button>
+            <button id="tilt-down" aria-label="Tilt toward the horizon" title="Tilt toward the horizon (Alt + scroll down)"><i class="ph ph-caret-down"></i></button>
+            <button id="reset-view" aria-label="Fit lane in view" title="Return to your lane, overhead and north-up"><i class="ph ph-corners-out"></i></button>
+            <button id="map-overview" aria-label="View full map" title="View full map"><i class="ph ph-map-trifold"></i></button>
             <button id="grid-button" aria-label="Keep build grid visible" aria-pressed="false" title="Keep build grid visible (G)"><i class="ph ph-grid-four"></i></button>
             <button id="route-button" aria-label="Show creep route" aria-pressed="true" title="Show creep route (R)"><i class="ph ph-path"></i></button>
           </div>
@@ -133,11 +138,14 @@
     <form id="setup-form">
       <div class="setup-scroll">
         <header class="setup-banner">
-          <img class="setup-boss" src="%BASE_URL%art/units/archimonde.png" alt="">
-          <div class="setup-brand"><img src="%BASE_URL%crest.svg" alt=""> Wintermaulweb <span>Classic Normal</span></div>
-          <h2 id="setup-title" tabindex="-1" autofocus>Defend the Gray Lane</h2>
-          <p id="setup-objective">Enemies pass two checkpoints on their way to your ship. Place towers from the bottom panel on open ground to shape their route. Defeat Archimonde in the final wave.</p>
-          <div class="setup-resources" id="setup-resources"></div>
+          <div>
+            <div class="setup-brand"><img src="%BASE_URL%crest.svg" alt=""> Wintermaulweb <span>Classic Normal</span></div>
+            <h2 id="setup-title" tabindex="-1" autofocus>Defend the ship</h2>
+            <p id="setup-objective">Choose a position on the v4.3.2 map. Build a maze along the creep route and stop Archimonde before he boards.</p>
+            <label class="position-choice" for="setup-position">Starting position <select id="setup-position"></select></label>
+            <div class="setup-resources" id="setup-resources"></div>
+          </div>
+          <canvas id="setup-map" width="320" height="320" aria-label="Map of the thirteen defender positions. The selected route leads to the ship." title="Click a lane to choose your starting position"></canvas>
         </header>
         <div class="setup-roster">
           <fieldset class="setup-choices">

@@ -1,4 +1,4 @@
-/** Classic Normal with only the Gray entrance open. The native nntg defaults are 5 fortified armor and no regeneration. */
+/** Classic Normal counts per open entrance. The native nntg defaults are 5 fortified armor and no regeneration. */
 export type ArmorType = 'unarmored' | 'light' | 'medium' | 'heavy' | 'fortified' | 'hero';
 type Category = 'regular' | 'air' | 'champion' | 'boss';
 interface WaveRecord {
