@@ -1,8 +1,18 @@
 # Wintermaulweb
 
-A single-player browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map. Choose one of 13 defender positions and ten races, build along the connected lanes, and defend the ship through the existing 35-wave Classic Normal campaign.
+A browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map for solo play or two-player co-op, with up to three optional bot teammates. Choose one of 13 defender positions and ten races, build along the connected lanes, and defend the ship through the existing 35-wave Classic Normal campaign.
 
 [Play Wintermaulweb in your browser](https://ariesyous.github.io/wintermaulweb/). A desktop browser with WebGL and hardware acceleration is recommended.
+
+## Play with a friend or bots
+
+1. Choose **Host co-op**, pick your race and lane, and set **Bot teammates** to zero through three. Copy the invite link and send it to your friend.
+2. Your friend opens the link, picks a different lane and race, and selects **Ready to play**. The host selects **Start co-op match**.
+3. Each defender has a builder and gold to spend in their own lane. Every occupied entrance sends creeps. Towers can catch leaks from upstream teammates, and all lanes share the ship’s 100 lives. A kill pays the defender whose entrance spawned the creep. The host controls pause, speed and the early wave start. Open **Team** on the battlefield to see a teammate’s gold and towers or jump to their builder.
+
+For a solo game with teammates, leave **Play mode** on **Solo** and choose a bot count. Bots spend their own income and build in downstream positions, starting with Gray when available. If a friend disconnects, **Continue with a bot** lets you finish the current match.
+
+The invite link uses PeerJS Cloud for signalling and an ordered WebRTC data channel for play. Keep the host’s game tab open and visible. If the room service is unavailable, the host can select **Use direct invite**, send the generated link, and paste the friend’s **Reply code** into **Friend’s reply**. Both methods need a working WebRTC network path. [PeerJS connectivity](https://peerjs.com/client/getting-started)
 
 ## Play locally
 

@@ -6,6 +6,11 @@ import { RACES, TOWERS, buildPath, type RaceId } from './game/towers';
 import { allies, companionKeys, type Companion } from './game/orcs';
 import { laneIds, lanes, mapBounds, type LaneId, type Point } from './game/map';
 import { TowerSelection } from './game/selection';
+import { TeamRoom } from './net/room';
+import { TeamLobby } from './view/teamLobby';
+import type { Seat } from './game/team';
+import type { Order } from './game/orders';
+import type { Result } from './game/simulation';
 import type { Battlefield } from './view/battlefield';
 import { Minimap, drawStartingPosition, laneAt, minimapPoint } from './view/minimap';
 
@@ -127,7 +132,9 @@ function previewPosition() {
 setupPosition.addEventListener('change',previewPosition);
 setupMap.addEventListener('click',event => {
   const id = laneAt(minimapPoint(setupMap,event));
-  if (id) { setupPosition.value = id; previewPosition(); }
+  if (id && !Array.from(setupPosition.options).find(o => o.value === id)?.disabled) {
+    setupPosition.value = id; setupPosition.dispatchEvent(new Event('change',{bubbles:true}));
+  }
 });
 el('race-options').innerHTML = Object.entries(RACES).map(([id,race]) => `
   <label class="race-option">
@@ -136,6 +143,54 @@ el('race-options').innerHTML = Object.entries(RACES).map(([id,race]) => `
     <span><strong>${race.name}</strong><small id="specialty-${id}">${race.specialty}</small></span>
   </label>`).join('');
 const setupRaces = setupForm.elements.namedItem('race') as RadioNodeList;
+const seat = (): Seat => ({position:setupPosition.value as LaneId,race:setupRaces.value as RaceId,bot:false});
+const remoteCombat: CombatEvent[] = [];
+const room = new TeamRoom({
+  game: () => game, seat,
+  reserve(host) {
+    if (setupPosition.value === host.position) {
+      setupPosition.value = laneIds.find(lane => lane !== host.position)!; previewPosition();
+    }
+  },
+  begin: beginTeam,
+  step: () => game.step(e => { if (!document.hidden && remoteCombat.length < 400) remoteCombat.push(e); }),
+  update: () => lobby.refresh(),
+  lost(reason) {
+    if (game.ended) return;
+    disconnected = true;
+    audioMix?.silence();
+    showDialog('Co-op match','Teammate disconnected','<p>'+reason+' You can keep defending this ship with a bot in their lane.</p>',[
+      {label:'Continue with a bot',fn:continueWithBot},
+      {label:'New match',fn:() => { endSession(); matchStarted = false; openMatchSetup(); },secondary:true},
+    ]);
+  },
+});
+const lobby = new TeamLobby(room,seat,() => matchStarted && !game.ended);
+let disconnected = false;
+let teamMarkup = '';
+const guestPlaying = () => room.playing && room.role === 'guest';
+window.addEventListener('pagehide',() => room.close());
+function order(command: Order, done: (result: Result) => void) { room.issue(command,done); }
+function endSession() { disconnected = false; lobby.reset(); closeDialog(); }
+function continueWithBot() {
+  if (game.defenders.length > 1) game.defenders[game.localPlayer === 0 ? 1 : 0].bot = true;
+  endSession(); refreshTeam();
+}
+function refreshTeam() {
+  el('team-hud').hidden = game.defenders.length === 1;
+  if (game.defenders.length === 1) return;
+  text('team-count','Team · '+game.defenders.length);
+  const markup = game.defenders.map((s,i) => {
+    const towers = game.towers.filter(t => t.owner === i).length;
+    const label = i === game.localPlayer ? 'You' : s.bot ? 'Bot' : 'Friend';
+    return '<button data-player="'+i+'" data-towers="'+towers+'">'+label+' · '+lanes[s.position].name+' · '+s.gold+' gold · '+towers+(towers === 1 ? ' tower' : ' towers')+'</button>';
+  }).join('');
+  if (teamMarkup !== markup) { el('team-members').innerHTML = markup; teamMarkup = markup; }
+}
+el('team-members').addEventListener('click',e => {
+  const target = (e.target as Element).closest<HTMLButtonElement>('[data-player]');
+  if (target) board?.panTo(game.defenders[Number(target.dataset.player)].builder);
+});
 
 function chime(type: 'build' | 'start' | 'leak' | 'click') {
   if (sound && audioContext?.state==='running') audioMix?.chime(type);
@@ -190,11 +245,13 @@ function place(p: Point, repeat: boolean) {
   if (!armed) return;
   const cell = {x:Math.round(p.x),z:Math.round(p.z)};
   cursor = cell;
-  const result = game.build(cell,armed);
-  if (!result.ok) { toast(result.text,true); refreshPreview(); return; }
-  chime('build');
-  if (!repeat) { selection.replace([result.id!]); armed = null; }
-  redraw();
+  const kind = armed;
+  order({action:'build',at:cell,tower:kind},result => {
+    if (!result.ok) { toast(result.text,true); refreshPreview(); return; }
+    chime('build');
+    if (!repeat && armed === kind) { selection.replace([result.id!]); armed = null; }
+    redraw();
+  });
 }
 
 function cancelPlacement(nextCursor: Point | null = null) {
@@ -226,9 +283,10 @@ function eligibleUpgrades() {
 function actOnBlueprint(all = false) {
   const eligible = eligibleUpgrades();
   if (eligible.length) {
-    const result = game.upgradeGroup((all ? eligible : eligible.slice(0,1)).map(t => t.id), chosen);
-    if (result.ok) chime('build'); else toast(result.text,true);
-    redraw();
+    order({action:'upgrade',ids:(all ? eligible : eligible.slice(0,1)).map(t => t.id),tower:chosen},result => {
+      if (result.ok) chime('build'); else toast(result.text,true);
+      redraw();
+    });
   } else if (armed) cancelPlacement();
   else arm(chosen);
 }
@@ -319,7 +377,7 @@ function refreshDetails() {
   text('detail-label',upgrading ? 'Available upgrade' : t ? workLabels[t.work]+(bloodlust ? ' · Bloodlust '+bloodlust+'s' : '') : armed ? 'Placing blueprint' : 'Selected builder');
   const properties = el('detail-properties');
   if (builderSelected) {
-    const count = game.towers.length;
+    const count = game.towers.filter(t => t.owner === game.localPlayer).length;
     properties.innerHTML = `<span>${icon('castle-turret')}${count} ${count === 1 ? 'tower' : 'towers'}</span>`;
   } else if (attack) {
     properties.innerHTML = [attack, tower.secondaryAttack].filter(w => !!w).map(w =>
@@ -348,10 +406,17 @@ function refreshDetails() {
 }
 
 function refreshHUD() {
-  const key = [game.gold, game.lives, game.waveIndex, game.phase, game.secondsLeft, game.spawned, game.creeps.length, paused,speed].join('/');
+  refreshTeam();
+  const hostPaused = guestPlaying() && room.sharedPaused;
+  if (guestPlaying()) speed = room.sharedSpeed;
+  const key = [guestPlaying(),hostPaused,game.gold, game.lives, game.waveIndex, game.phase, game.secondsLeft, game.spawned, game.creeps.length, paused,speed].join('/');
   if (key !== hudKey) {
     hudKey = key;
-    el('change-race').title = 'Change race · '+game.faction.name;
+    const change = el('change-race');
+    change.title = room.playing ? 'Leave co-op match' : 'Change race · '+game.faction.name;
+    change.innerHTML = icon('users-three')+(room.playing ? ' Leave co-op' : ' Change race');
+    el<HTMLButtonElement>('speed-button').disabled = guestPlaying();
+    el<HTMLButtonElement>('pause-button').disabled = guestPlaying();
     const builderName = game.faction.builderName;
     text('builder-name',builderName);
     const image = el<HTMLImageElement>('builder-portrait');
@@ -362,14 +427,14 @@ function refreshHUD() {
     el('builder-focus').title = 'Locate '+builderName;
     text('gold',String(game.gold)); text('lives',String(game.lives)); text('wave-number',digits(game.waveIndex+1));
     text('lumber',String(game.lumber)); el('lumber-resource').hidden = game.lumber === 0;
-    text('phase-name',paused ? 'Paused' : ({prepare:'Build phase',wave:game.wave.flying?'Air wave':'In combat',complete:'Lane held',defeat:'Defeated'} as const)[game.phase]);
+    text('phase-name',hostPaused ? 'Host paused' : paused ? 'Paused' : ({prepare:'Build phase',wave:game.wave.flying?'Air wave':'In combat',complete:'Lane held',defeat:'Defeated'} as const)[game.phase]);
     text('phase-clock',game.phase === 'prepare' ? clock(game.secondsLeft) : game.phase === 'wave' ? `${game.waveCount - game.spawned + game.creeps.length} left` : `${game.kills} kills`);
     el('phase-name').parentElement!.classList.toggle('combat',game.phase === 'wave');
     el('speed-button').querySelector('span')!.textContent = speed+'×';
     el('pause-button').innerHTML = `${icon(paused?'play':'pause')}<span>${paused?'Resume':'Pause'}</span>`;
     el('pause-button').setAttribute('aria-label',paused?'Resume match':'Pause match');
     const start = el<HTMLButtonElement>('start-wave');
-    start.disabled = game.phase === 'wave';
+    start.disabled = game.phase === 'wave' || (guestPlaying() && !game.ended);
     start.title = game.ended ? 'Play again' : game.phase === 'wave' ? 'Wave active' : 'Start wave (Space)';
     start.innerHTML = `${icon(game.ended?'arrow-counter-clockwise':game.phase==='wave'?'sword':'play')}<span>${game.ended?'Play again':game.phase==='wave'?'Wave active':'Start wave'}</span>`;
     const first = Math.min(game.waveIndex,WAVES.length-5);
@@ -399,11 +464,12 @@ function refreshHUD() {
 function startWave() {
   setForecast(false);
   if (game.ended) { openMatchSetup(); return; }
-  const result = game.startWave();
-  if (result.ok) { chime('start'); redraw(); }
+  if (guestPlaying()) { toast('The host starts each wave.'); return; }
+  order({action:'wave'},result => { if (result.ok) { chime('start'); redraw(); } });
 }
 
 function closeDialog() {
+  if (disconnected) { continueWithBot(); return; }
   if (dialog.open) dialog.close();
   paused = false;
   lastFrame = performance.now();
@@ -457,7 +523,7 @@ function showWave(i: number, fromGuide = false) {
     <img class="dialog-unit" src="${asset(w.id)}" alt=""><p>${note}</p>
     <div class="dialog-stats"><div><span>Health per creep</span><strong>${w.hp}</strong></div>
     <div><span>Armor</span><strong>${w.armor} · ${w.armorType}</strong></div>
-    <div><span>Wave size</span><strong>${w.count * game.lane.routes.length}</strong></div><div><span>Kill bounty</span><strong>${w.bounty} gold</strong></div></div>`,
+    <div><span>Wave size</span><strong>${w.count * game.routes.chains.length}</strong></div><div><span>Kill bounty</span><strong>${w.bounty} gold</strong></div></div>`,
     fromGuide ? [{label:'Back to field guide',fn:showGuide},{label:'Return to match',fn:closeDialog,secondary:true}] : [{label:'Return to match',fn:closeDialog}]);
 }
 el('dialog-content').addEventListener('click',e => {
@@ -467,6 +533,7 @@ el('dialog-content').addEventListener('click',e => {
   if (blueprint) { closeDialog(); arm(blueprint); }
 });
 function pause() {
+  if (guestPlaying()) { toast('The host controls the match clock.'); return; }
   if (game.ended) { showEnd(); return; }
   if (dialog.open) { closeDialog(); return; }
   showDialog(game.lane.name+' Lane','Match paused',`<p>Wave ${game.waveIndex+1} of ${WAVES.length} · ${game.lives} ship lives · ${game.gold} gold</p>`,[
@@ -482,13 +549,16 @@ function showEnd() {
     <div><span>Creeps defeated</span><strong>${game.kills}</strong></div><div><span>Ship lives</span><strong>${game.lives}</strong></div></div>`,
     [{label:'Play again',fn:openMatchSetup},{label:'View battlefield',fn:closeDialog,secondary:true}]);
 }
-function resetMatch(race: RaceId, position: LaneId) {
+function beginTeam(team: Seat[], player = 0, seed = 51401) {
+  setup.close(); matchStarted = true; disconnected = false; remoteCombat.length = 0;
+  el<HTMLDetailsElement>('team-hud').open = false;
+  teamMarkup = '';
   audioMix?.silence();
   setForecast(false);
   setMapTools(false);
-  game = new Match(undefined,race,position); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
+  game = new Match(seed,team[player].race,team[player].position,team,player); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
   text('position-name',game.lane.name+' Lane');
-  lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(game.lane); closeDialog();
+  lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(game.lane); closeDialog(); canvas.focus({preventScroll:true});
 }
 
 function previewSetupRace() {
@@ -501,6 +571,16 @@ function previewSetupRace() {
 }
 
 function openMatchSetup() {
+  if (room.playing) {
+    if (game.ended) endSession();
+    else {
+      showDialog('Co-op match','Leave this defense?','<p>Your teammate can continue with a bot in your lane.</p>',[
+        {label:'Keep playing',fn:closeDialog},
+        {label:'Leave match',fn:() => { endSession(); matchStarted = false; openMatchSetup(); },secondary:true},
+      ]);
+      return;
+    }
+  }
   setupRaces.value = game.race;
   setupPosition.value = game.lane.id;
   previewPosition();
@@ -511,36 +591,34 @@ function openMatchSetup() {
   setupStart.querySelector('span')!.textContent = replacing ? 'Start new match' : 'Start match';
   if (!setupStart.disabled) text('setup-note',replacing ? 'Starting a new match replaces your current defense.' : preparationNote);
   audioMix?.silence();
+  lobby.refresh();
   setup.showModal();
   setup.querySelector<HTMLElement>('.setup-scroll')!.scrollTop = 0;
 }
 
 function cancelMatchSetup() {
   if (!matchStarted) return;
-  setup.close();
+  lobby.reset(); setup.close();
   lastFrame = performance.now();
 }
 
 button('change-race',openMatchSetup);
 button('setup-cancel',cancelMatchSetup);
 setup.addEventListener('cancel',e => { e.preventDefault(); cancelMatchSetup(); });
-setupForm.addEventListener('change',previewSetupRace);
+setupForm.addEventListener('change',event => {
+  previewSetupRace();
+  if (event.target === setupPosition || (event.target instanceof HTMLInputElement && event.target.name === 'race')) lobby.changed();
+});
 setupForm.addEventListener('submit',e => {
   e.preventDefault();
   if (!setup.open || setupStart.disabled) return;
-  const race = setupRaces.value as RaceId;
-  setup.close();
-  matchStarted = true;
-  resetMatch(race,setupPosition.value as LaneId);
-  canvas.focus({preventScroll:true});
+  lobby.submit(team => beginTeam(team));
 });
 
 function summon(kind: Companion) {
   const t = currentTower();
   if (!t) return;
-  const result = game.summonCompanion(t.id,kind);
-  toast(result.text,!result.ok);
-  redraw();
+  order({action:'summon',id:t.id,companion:kind},result => { toast(result.text,!result.ok); redraw(); });
 }
 el('companion-buttons').addEventListener('click',e => {
   const kind = (e.target as Element).closest<HTMLButtonElement>('[data-summon]')?.dataset.summon as Companion | undefined;
@@ -555,7 +633,7 @@ button('build-menu',focusCatalog);
 button('match-results',showEnd);
 button('bloodlust-toggle',() => {
   const t = currentTower();
-  if (t) { game.toggleBloodlust(t.id); redraw(); }
+  if (t) order({action:'bloodlust',id:t.id},result => { toast(result.text,!result.ok); redraw(); });
 });
 el('wave-list').addEventListener('click', e => {
   const card = (e.target as Element).closest<HTMLButtonElement>('[data-wave]');
@@ -585,9 +663,10 @@ el('selected-group').addEventListener('click',e => {
 });
 button('sell-action',() => {
   if (selection.focus === undefined) return;
-  const result = game.sell(selection.focus);
-  if (result.ok) { chime('build'); selection.members(game.towers); chosen = currentTower()?.kind ?? game.faction.quick[0]; }
-  toast(result.text,!result.ok); redraw();
+  order({action:'sell',id:selection.focus},result => {
+    if (result.ok) { chime('build'); selection.members(game.towers); chosen = currentTower()?.kind ?? game.faction.quick[0]; }
+    toast(result.text,!result.ok); redraw();
+  });
 });
 button('start-wave',startWave); button('guide-button',showGuide); button('pause-button',pause);
 button('dialog-close',closeDialog);
@@ -666,22 +745,21 @@ async function launch() {
       click(p,id,shift,sameType,builder) {
         if (armed) { place(p,shift); return; }
         if (builder) { selectBuilder(); return; }
-        const t = game.towers.find(t => t.id === id && t.work !== 'queued');
-        if (t && sameType) selection.sameType(t,game.towers,board!.towersInRect());
+        const t = game.towers.find(t => t.id === id && t.owner === game.localPlayer && t.work !== 'queued');
+        if (t && sameType) selection.sameType(t,game.towers.filter(tower => tower.owner === game.localPlayer),board!.towersInRect());
         else if (t && shift) selection.toggle(t.id);
         else if (!shift) selection.replace(t ? [t.id] : []);
         chosen = currentTower()?.kind ?? game.faction.quick[0];
         redraw();
       },
-      box(ids,add) { selection.replace(add ? [...selection.ids,...ids] : ids); chosen = currentTower()?.kind ?? game.faction.quick[0]; redraw(); },
+      box(ids,add) { const own = ids.filter(id => game.towers.some(t => t.id === id && t.owner === game.localPlayer)); selection.replace(add ? [...selection.ids,...own] : own); chosen = currentTower()?.kind ?? game.faction.quick[0]; redraw(); },
       move(p,creep) {
         if (game.ended) { showEnd(); return; }
         if (armed) { cancelPlacement(); return; }
         if (selection.ids.length) {
-          if (creep !== undefined) { const result = game.focusFire(selection.ids,creep); toast(result.text,!result.ok); }
+          if (creep !== undefined) order({action:'focus',ids:[...selection.ids],target:creep},result => toast(result.text,!result.ok));
         } else {
-          const {destination} = game.moveBuilder(p);
-          if (destination) board?.markGround(destination);
+          order({action:'move',at:p},({destination}) => { if (destination) board?.markGround(destination); });
         }
       },
     });
@@ -689,7 +767,7 @@ async function launch() {
     await board.scene.whenReadyAsync();
     const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;
-    setupStart.disabled = false;
+    lobby.available();
     text('setup-note',preparationNote);
     redraw();
     lastFrame = performance.now();
@@ -700,12 +778,14 @@ async function launch() {
     view.engine.runRenderLoop(() => {
       const now = performance.now();
       combat.length = 0;
-      if (!setup.open && !paused && !game.ended && !document.hidden) {
+      if (remoteCombat.length) { combat.push(...remoteCombat); remoteCombat.length = 0; }
+      if (!guestPlaying() && !setup.open && !paused && !game.ended && !document.hidden) {
         accumulator += Math.min((now-lastFrame)/1000,.25) * speed;
         const oldLives = game.lives;
         while (accumulator >= 1/HZ) { game.step(reportCombat); accumulator -= 1/HZ; }
         if (game.lives < oldLives) chime('leak');
       }
+      room.clock(paused || document.hidden,speed);
       lastFrame = now;
       if (now >= nextUi) {
         refreshHUD(); refreshPreview();
@@ -723,6 +803,7 @@ async function launch() {
     });
     document.addEventListener('visibilitychange',() => {
       lastFrame = performance.now(); accumulator = 0;
+      room.clock(paused || document.hidden,speed);
       if (document.hidden) audioMix?.silence();
       else if (sound && audioContext?.state==='suspended') void audioContext.resume().catch(() => {});
     });

@@ -98,7 +98,7 @@ export class LaneRoutes {
   // Reject walls even in an unoccupied downstream position.
   readonly open: boolean;
 
-  constructor(footprints: readonly Point[], lane: Lane = lanes.gray) {
+  constructor(footprints: readonly Point[], lane: Lane | readonly Lane[] = lanes.gray) {
     const occupied = new Map<LaneId,Point[]>();
     for (const p of footprints) {
       const area = buildArea(p);
@@ -108,7 +108,7 @@ export class LaneRoutes {
       occupied.set(area.id, tiles);
     }
     for (const [id,tiles] of occupied) this.mazes.set(id,new Maze(lanes[id],tiles));
-    this.chains = lane.routes;
+    this.chains = 'routes' in lane ? lane.routes : lane.flatMap(area => area.routes);
     this.open = true;
     for (const [from,to] of walkingLinks) {
       if (occupied.has(to.lane) && this.mazes.get(to.lane)!.steps(from.center,to.center) < 0) {

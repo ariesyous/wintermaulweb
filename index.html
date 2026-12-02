@@ -55,6 +55,7 @@
         </div>
         <button id="builder-focus" class="small-icon" aria-label="Locate Human Builder" title="Locate Human Builder"><i class="ph ph-crosshair"></i></button>
       </div>
+      <details id="team-hud" hidden><summary><i class="ph ph-users-three"></i> <span id="team-count">Team</span></summary><div id="team-members"></div></details>
       <div class="map-pin" id="entry-pin" hidden><i class="ph ph-sign-in"></i> Creep entry</div>
       <div class="map-pin ship-pin" id="ship-pin" hidden><i class="ph ph-anchor-simple"></i> Ship</div>
       <div id="boss-panel" hidden><strong>Archimonde</strong><span id="boss-hp"></span><progress id="boss-health" aria-label="Archimonde health"></progress></div>
@@ -147,6 +148,20 @@
           </div>
           <canvas id="setup-map" width="320" height="320" aria-label="Map of the thirteen defender positions. The selected route leads to the ship." title="Click a lane to choose your starting position"></canvas>
         </header>
+        <section class="team-setup" aria-label="Match team">
+          <div class="team-options">
+            <label>Play mode <select id="team-mode"><option value="solo">Solo</option><option value="host">Host co-op</option><option value="guest">Join co-op</option></select></label>
+            <label>Bot teammates <select id="team-bots"><option value="0">None</option><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option></select></label>
+          </div>
+          <div id="room-panel" hidden>
+            <div id="room-join-row" class="room-field" hidden><label for="room-join">Room invite</label><input id="room-join" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the invite link or room code"><button type="button" class="secondary" id="room-connect">Join room</button></div>
+            <div id="room-share-row" class="room-field" hidden><label for="room-share" id="room-share-label">Invite link</label><input id="room-share" type="text" readonly><button type="button" class="secondary" id="room-copy">Copy</button></div>
+            <div id="room-reply-row" class="room-field" hidden><label for="room-reply">Friend’s reply</label><input id="room-reply" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the reply code"><button type="button" class="secondary" id="room-accept">Connect friend</button></div>
+            <p id="room-status" role="status"></p>
+            <div class="room-actions"><button type="button" class="secondary" id="room-retry" hidden>New room</button><button type="button" class="secondary" id="room-direct" hidden>Use direct invite</button></div>
+          </div>
+          <p id="setup-team" hidden></p>
+        </section>
         <div class="setup-roster">
           <fieldset class="setup-choices">
             <legend>Choose your race</legend>

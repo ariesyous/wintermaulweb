@@ -12,7 +12,8 @@ import { moonstorm, starburn, starfall, starWave } from './galaxy';
 import { acidBomb, goblinAllies, mine, mirrorImage, pocketFactory, rocketBarrage, rocketVolley, sapperBlast } from './goblins';
 import type { WaveId } from './waves';
 import { LaneRoutes, overlaps } from './lane';
-import { canBuildOnTerrain, distance, lanes, mapBounds, type Lane, type LaneId, type Point } from './map';
+import { playBot, type Defender, type Seat } from './team';
+import { buildArea, canBuildOnTerrain, distance, lanes, mapBounds, type Lane, type LaneId, type Point } from './map';
 
 export type TowerKind = TowerId;
 export type CreepKind = WaveId;
@@ -25,6 +26,7 @@ const summonUnits = {...allies,...goblinAllies};
 export type SummonKind = keyof typeof summonUnits;
 
 export interface Tower extends Point {
+  owner: number;
   id: number; kind: TowerKind; blueprint: TowerKind; work: Work; remaining: number;
   totalPaid: number; recentPaid: number; nextAttack: number; targetId: number;
   /** Current construction stage. kind remains the completed form during an upgrade. */
@@ -76,7 +78,7 @@ export const stormSpells = {
   'galaxy-chaser':{...starfall,damage:100}, 'galaxy-mist':{...starfall,damage:300},
 };
 interface Storm extends Point { kind:keyof typeof stormSpells; sourceId:number; nextPulse:number; pulsesLeft:number }
-interface Result { ok: boolean; text: string; id?: number }
+export interface Result { ok: boolean; text: string; id?: number; destination?: Point }
 const yes = (text: string, id?: number): Result => ({ ok: true, text, id });
 const no = (text: string): Result => ({ ok: false, text });
 const point = (p: Point): Point => ({ x: p.x, z: p.z });
@@ -92,7 +94,9 @@ function move(p: Point, target: Point, amount: number): number {
 }
 
 export class Match {
-  gold: number;
+  readonly defenders: Defender[];
+  private readonly activeLanes: Lane[];
+  private readonly entranceOwners: number[];
   lives: number = CLASSIC.startingLives;
   lumber = 0;
   bossBoarded = false;
@@ -114,8 +118,6 @@ export class Match {
   shockwaves: Shockwave[] = [];
   storms: Storm[] = [];
   heldFootprints: Point[] = [];
-  readonly lane: Lane;
-  builder: Point & {heading: number; moving: boolean};
   routes: LaneRoutes;
   routeRevision = 0;
   notice = '';
@@ -123,19 +125,26 @@ export class Match {
   private nextSpawn = 0;
   private nextId = 1;
   private seed: number;
-  private goal?: Point;
-
-  constructor(seed = 51401, readonly race: RaceId = 'human', position: LaneId = 'gray') {
+  constructor(seed = 51401, race: RaceId = 'human', position: LaneId = 'gray',
+    team: readonly Seat[] = [{race,position,bot:false}], readonly localPlayer = 0) {
+    if (!team[localPlayer] || new Set(team.map(s => s.position)).size !== team.length) throw Error('Invalid defender positions.');
     this.seed = seed >>> 0;
-    this.lane = lanes[position];
-    this.gold = this.lane.startingGold;
-    this.builder = {...this.lane.center, heading: 0, moving: false};
-    this.routes = new LaneRoutes([], this.lane);
+    this.defenders = team.map(seat => ({...seat,gold:lanes[seat.position].startingGold,
+      builder:{...lanes[seat.position].center,heading:0,moving:false},nextBotOrder:0,nextSite:0}));
+    this.activeLanes = team.map(seat => lanes[seat.position]);
+    this.entranceOwners = this.activeLanes.flatMap((area,owner) => area.routes.map(() => owner));
+    this.routes = new LaneRoutes([], this.activeLanes);
   }
+
+  get race() { return this.defenders[this.localPlayer].race; }
+  get lane() { return this.activeLanes[this.localPlayer]; }
+  get builder() { return this.defenders[this.localPlayer].builder; }
+  get gold() { return this.defenders[this.localPlayer].gold; }
+  set gold(amount: number) { this.defenders[this.localPlayer].gold = amount; }
 
   get faction() { return RACES[this.race]; }
   get wave() { return WAVES[this.waveIndex]; }
-  get waveCount() { return this.wave.count * this.lane.routes.length; }
+  get waveCount() { return this.wave.count * this.routes.chains.length; }
   get ended() { return this.phase === 'complete' || this.phase === 'defeat'; }
   get secondsLeft() { return Math.ceil(this.prepareTicks / HZ); }
   get clearedWaves() { return this.phase === 'complete' ? WAVES.length : this.waveIndex; }
@@ -147,7 +156,7 @@ export class Match {
   }
 
   private updateRoutes() {
-    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints], this.lane);
+    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints], this.activeLanes);
     this.routeRevision++;
     if (!this.wave.flying) for (const c of this.creeps) this.repath(c);
   }
@@ -165,53 +174,56 @@ export class Match {
     if (this.heldFootprints.some(h => overlaps(h, p) && (h.x !== p.x || h.z !== p.z)))
       return no('A sold tower still holds this footprint until the creeps pass.');
     if (!replacingHeld && this.creeps.some(c => distance(c, p) <= CLASSIC.antiJuggleRadius / 64)) return no('A creep is too close to build here.');
-    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p], this.lane);
+    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p], this.activeLanes);
     if (!trial.open || (!this.wave.flying && this.creeps.some(c => trial.steps(c, c.stage, c.branch) < 0)))
       return no('This tower would block the route. Leave a way through the checkpoints.');
     return yes('Ready to build');
   }
 
-  checkPlacement(p: Point, kind: TowerKind): Result {
+  checkPlacement(p: Point, kind: TowerKind, player = this.localPlayer): Result {
     if (this.ended) return no('The match has ended.');
-    if (!this.faction.catalog.includes(kind)) return no('This tower belongs to a different race.');
-    if (this.gold < blueprintCost(kind)) return no('You need more gold for this blueprint.');
+    const defender = this.defenders[player];
+    if (this.defenders.length > 1 && buildArea(p)?.id !== defender.position) return no('Build inside your own defender lane.');
+    if (!RACES[defender.race].catalog.includes(kind)) return no('This tower belongs to a different race.');
+    if (defender.gold < blueprintCost(kind)) return no('You need more gold for this blueprint.');
     return this.checkFootprint(p);
   }
 
-  build(p: Point, kind: TowerKind = this.faction.quick[0]): Result {
-    const check = this.checkPlacement(p, kind);
+  build(p: Point, kind: TowerKind = this.faction.quick[0], player = this.localPlayer): Result {
+    const check = this.checkPlacement(p, kind, player);
     if (!check.ok) return check;
     const price = blueprintCost(kind);
     const first = buildPath(kind)[0];
     const tower: Tower = {
-      ...point(p), id: this.nextId++, kind: first, building: first, blueprint: kind, work: 'queued',
+      ...point(p), owner:player, id: this.nextId++, kind: first, building: first, blueprint: kind, work: 'queued',
       remaining: TOWERS[first].buildTime, totalPaid: price,
       recentPaid: this.phase === 'prepare' ? price : 0, targetId: 0, nextAttack: 0,
     };
-    this.gold -= price;
+    this.defenders[player].gold -= price;
     this.towers.push(tower);
-    this.goal = undefined;
+    this.defenders[player].goal = undefined;
     return yes('Construction queued.', tower.id);
   }
 
-  moveBuilder(p: Point): Result & { destination?: Point } {
+  moveBuilder(p: Point, player = this.localPlayer): Result {
     if (this.ended) return no('The match has ended.');
-    this.goal = {x: Math.max(mapBounds.minX, Math.min(mapBounds.maxX, p.x)),
+    const defender = this.defenders[player];
+    defender.goal = {x: Math.max(mapBounds.minX, Math.min(mapBounds.maxX, p.x)),
       z: Math.max(mapBounds.minZ, Math.min(mapBounds.maxZ, p.z))};
-    return { ok: true, text: 'Builder moving.', destination: this.goal };
+    return { ok: true, text: 'Builder moving.', destination: defender.goal };
   }
 
-  canUpgrade(t: Tower, kind: TowerKind) { return t.work === 'ready' && TOWERS[t.kind].upgrades.includes(kind); }
+  canUpgrade(t: Tower, kind: TowerKind, player = this.localPlayer) { return t.owner === player && t.work === 'ready' && TOWERS[t.kind].upgrades.includes(kind); }
 
-  toggleBloodlust(id: number): Result {
-    const caster = this.towers.find(t => t.id === id && t.kind === 'outland-warlock' && t.work === 'ready');
+  toggleBloodlust(id: number, player = this.localPlayer): Result {
+    const caster = this.towers.find(t => t.id === id && t.owner === player && t.kind === 'outland-warlock' && t.work === 'ready');
     if (!caster || this.ended) return no('Select a finished Chaos Warlock.');
     caster.bloodlustDisabled = !caster.bloodlustDisabled;
     return yes('Bloodlust autocast '+(caster.bloodlustDisabled ? 'off.' : 'on.'));
   }
 
-  summonCompanion(id: number, kind: Companion): Result {
-    const t = this.towers.find(t => t.id === id && t.kind === 'orc-rexxar' && t.work === 'ready');
+  summonCompanion(id: number, kind: Companion, player = this.localPlayer): Result {
+    const t = this.towers.find(t => t.id === id && t.owner === player && t.kind === 'orc-rexxar' && t.work === 'ready');
     if (!t || this.ended) return no('Select a finished Rexxar to summon a companion.');
     if ((t.summonReadyAt ?? 0) > this.tick) return no('Rexxar is recovering mana.');
     // All three abilities cost his entire 50 mana. He recovers one mana per second.
@@ -226,14 +238,14 @@ export class Match {
 
   upgrade(id: number, kind: TowerKind): Result { return this.upgradeGroup([id], kind); }
 
-  upgradeGroup(ids: readonly number[], kind: TowerKind): Result {
+  upgradeGroup(ids: readonly number[], kind: TowerKind, player = this.localPlayer): Result {
     const selected = new Set(ids);
-    const towers = this.towers.filter(t => selected.has(t.id) && this.canUpgrade(t,kind));
+    const towers = this.towers.filter(t => selected.has(t.id) && this.canUpgrade(t,kind,player));
     if (this.ended || !towers.length) return no('Select a finished tower with this upgrade.');
     const unitCost = TOWERS[kind].cost;
     const cost = unitCost * towers.length;
-    if (this.gold < cost) return no('You need more gold for this upgrade.');
-    this.gold -= cost;
+    if (this.defenders[player].gold < cost) return no('You need more gold for this upgrade.');
+    this.defenders[player].gold -= cost;
     for (const t of towers) {
       t.totalPaid += unitCost;
       if (this.phase === 'prepare') t.recentPaid += unitCost;
@@ -245,14 +257,14 @@ export class Match {
     return yes('Upgrade started.', towers[0].id);
   }
 
-  focusFire(ids: readonly number[], creepId: number): Result {
+  focusFire(ids: readonly number[], creepId: number, player = this.localPlayer): Result {
     const creep = this.creeps.find(c => c.id === creepId);
     if (!creep || this.ended) return no('Select a living target.');
     const selected = new Set(ids);
     let ordered = 0;
     for (const t of this.towers) {
       const weapon = weaponFor(t.kind,this.wave.flying);
-      if (selected.has(t.id) && t.kind !== 'venom' && t.kind !== 'cold' && t.work === 'ready' && weapon && distance(t,creep)*64 <= weapon.range) {
+      if (t.owner === player && selected.has(t.id) && t.kind !== 'venom' && t.kind !== 'cold' && t.work === 'ready' && weapon && distance(t,creep)*64 <= weapon.range) {
         t.targetId = creep.id;
         ordered++;
       }
@@ -264,11 +276,11 @@ export class Match {
     return t.work === 'queued' || TOWERS[t.kind].fullRefund ? t.totalPaid : sellRefund(t.totalPaid, t.recentPaid);
   }
 
-  sell(id: number): Result {
-    const t = this.towers.find(tower => tower.id === id);
+  sell(id: number, player = this.localPlayer): Result {
+    const t = this.towers.find(tower => tower.id === id && tower.owner === player);
     if (this.ended || !t) return no('Select a tower to sell.');
     const refund = this.refund(t);
-    this.gold += refund;
+    this.defenders[player].gold += refund;
     this.towers = this.towers.filter(tower => tower !== t);
     if (t.work !== 'queued' && this.phase === 'wave') this.heldFootprints.push(point(t));
     this.updateRoutes();
@@ -279,7 +291,7 @@ export class Match {
   private releaseFootprints() {
     for (const held of [...this.heldFootprints]) {
       const rest = this.heldFootprints.filter(h => h !== held);
-      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest], this.lane);
+      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest], this.activeLanes);
       if (!this.wave.flying && this.creeps.some(c => trial.steps(c,c.stage,c.branch) < this.routes.steps(c,c.stage,c.branch))) continue;
       this.heldFootprints = rest;
       this.updateRoutes();
@@ -297,21 +309,21 @@ export class Match {
     return yes(`Wave ${this.waveIndex + 1} started.`);
   }
 
-  private construction() {
-    const job = this.towers.find(t => t.work === 'queued' || t.work === 'building');
-    const destination = job ?? this.goal;
-    this.builder.moving = false;
+  private advanceBuilder(defender: Defender, player: number) {
+    const job = this.towers.find(t => t.owner === player && (t.work === 'queued' || t.work === 'building'));
+    const destination = job ?? defender.goal;
+    defender.builder.moving = false;
     if (destination) {
-      const d = distance(this.builder, destination);
+      const d = distance(defender.builder, destination);
       const reach = job ? 1.25 : 0.03;
       if (d > reach + 0.000001) {
-        this.builder.heading = Math.atan2(destination.x - this.builder.x, destination.z - this.builder.z);
-        this.builder.moving = true;
-        move(this.builder, destination, Math.min(d - reach, HUMAN_BUILDER.speed / 64 * dt));
+        defender.builder.heading = Math.atan2(destination.x - defender.builder.x, destination.z - defender.builder.z);
+        defender.builder.moving = true;
+        move(defender.builder, destination, Math.min(d - reach, HUMAN_BUILDER.speed / 64 * dt));
       } else if (job?.work === 'queued') {
         const check = this.checkFootprint(job, job);
         if (!check.ok) {
-          this.gold += job.totalPaid;
+          defender.gold += job.totalPaid;
           this.towers = this.towers.filter(t => t !== job);
           this.notify(check.text + ' Construction refunded.');
         } else {
@@ -319,8 +331,12 @@ export class Match {
           job.work = 'building';
           this.updateRoutes();
         }
-      } else if (!job) this.goal = undefined;
+      } else if (!job) defender.goal = undefined;
     }
+  }
+
+  private construction() {
+    this.defenders.forEach((defender,player) => this.advanceBuilder(defender,player));
     for (const t of this.towers) {
       if (t.work !== 'building' && t.work !== 'upgrading') continue;
       t.remaining -= dt;
@@ -342,7 +358,7 @@ export class Match {
   }
 
   private spawn() {
-    for (const [branch,chain] of this.lane.routes.entries()) {
+    for (const [branch,chain] of this.routes.chains.entries()) {
       const c: Creep = {
         ...chain[0].center, branch, id: this.nextId++, kind: this.wave.id, hp: this.wave.hp, maxHp: this.wave.hp,
         stage: 0, next: 0, path: [], heading: Math.PI, poison: [], frostUntil: 0, coldUntil: 0,
@@ -361,7 +377,7 @@ export class Match {
       const frost = (this.tick < c.frostUntil ? .75 : 1) * (this.tick < c.coldUntil ? .75 : 1);
       const slow = c.poison.length ? .7 : 1;
       let amount = Math.max(125,this.wave.speed * frost * slow) / 64 * dt;
-      const stages = this.lane.routes[c.branch].length - 1;
+      const stages = this.routes.chains[c.branch].length - 1;
       while (amount > 0.000001 && c.stage < stages) {
         const target = c.path[c.next];
         if (!target || this.routes.entered(c,c.stage,c.branch)) {
@@ -384,7 +400,7 @@ export class Match {
         this.leaks++;
       }
     }
-    this.creeps = this.creeps.filter(c => c.stage < this.lane.routes[c.branch].length - 1);
+    this.creeps = this.creeps.filter(c => c.stage < this.routes.chains[c.branch].length - 1);
   }
 
   private remainingRoute(c: Creep): number {
@@ -448,11 +464,11 @@ export class Match {
   }
 
   private fireWeapons(moonlights: readonly Tower[], report?: ReportCombat) {
-    const chiefs = this.race === 'orc' ? this.towers.filter(t => t.kind === 'orc-chieftain' && t.work === 'ready') : [];
-    const forges = this.race === 'dwarves' ? this.towers.filter(t => t.kind === 'dwarf-blacksmith' && t.work === 'ready') : [];
-    const rallies = this.race === 'forest-trolls' ? this.towers.filter(t =>
-      t.work === 'ready' && (t.kind === 'forest-joker' || t.kind === 'forest-emperor')) : [];
-    if (this.race === 'outland') this.castBloodlust();
+    const chiefs = this.towers.filter(t => t.kind === 'orc-chieftain' && t.work === 'ready');
+    const forges = this.towers.filter(t => t.kind === 'dwarf-blacksmith' && t.work === 'ready');
+    const rallies = this.towers.filter(t =>
+      t.work === 'ready' && (t.kind === 'forest-joker' || t.kind === 'forest-emperor'));
+    if (this.defenders.some(d => d.race === 'outland')) this.castBloodlust();
     for (const t of this.towers) {
       if (t.work !== 'ready' || this.tick < t.nextAttack) continue;
       if (t.kind === 'phoenix-egg' || t.kind === 'galaxy-night-star') {
@@ -664,7 +680,7 @@ export class Match {
         const impactTick = this.tick + rainOfFire.delay*HZ;
         this.fires.push({...point(c),kind:'rain-of-fire',impactTick,expires:impactTick+HZ/2});
       }
-      const armorLost = (c.acid ? acidBomb.armor : 0) + (this.race === 'dwarves' && this.towers.some(t =>
+      const armorLost = (c.acid ? acidBomb.armor : 0) + (this.towers.some(t =>
         t.kind === 'dwarf-warrior' && t.work === 'ready' && distance(t,c)*64 <= superiority.range) ? superiority.armor : 0);
       // Shots carry damage against the wave's base armor. Resolve local debuffs per victim at impact.
       const armorRatio = armorLost ? armorDamageFactor(this.wave.armor-armorLost)/armorDamageFactor(this.wave.armor) : 1;
@@ -728,7 +744,7 @@ export class Match {
   }
 
   private attack(report?: ReportCombat) {
-    const moonlights=this.race==='galaxy' ? this.towers.filter(t=>t.kind==='galaxy-moonlight' && t.work==='ready') : [];
+    const moonlights=this.towers.filter(t=>t.kind==='galaxy-moonlight' && t.work==='ready');
     this.fireWeapons(moonlights,report);
     for (const shot of this.shots) {
       const primary = this.creeps.find(c => c.id === shot.targetId && c.hp > 0);
@@ -777,7 +793,7 @@ export class Match {
     this.creeps = this.creeps.filter(c => {
       if (c.hp > 0) return true;
       report?.({type:'death',tick:this.tick,id:c.id,kind:c.kind,at:point(c),heading:c.heading,flying:this.wave.flying});
-      this.gold += this.wave.bounty;
+      this.defenders[this.entranceOwners[c.branch]].gold += this.wave.bounty;
       this.kills++;
       this.waveKills++;
       return false;
@@ -786,7 +802,7 @@ export class Match {
 
   private finishWave() {
     this.lastReward = classicWaveReward(this.waveIndex + 1, this.lane.id);
-    this.gold += this.lastReward;
+    for (const defender of this.defenders) defender.gold += classicWaveReward(this.waveIndex + 1,defender.position);
     if (this.waveIndex === 13) this.lumber++;
     this.shots = [];
     this.fires = [];
@@ -811,8 +827,9 @@ export class Match {
     if (this.ended) return;
     this.tick++;
     if (this.summons.length) this.summons = this.summons.filter(unit => unit.expires > this.tick);
+    this.defenders.forEach((d,player) => { if (d.bot) playBot(this,player); });
     this.construction();
-    if (this.race === 'goblins') for (const t of this.towers) {
+    for (const t of this.towers) {
       if (t.kind === 'goblin-factory' && t.work === 'ready' && this.tick >= (t.summonReadyAt ?? Infinity)) {
         this.addSummon(t.id,'mecha-goblin',t,pocketFactory.duration);
         t.summonReadyAt = this.tick + pocketFactory.interval*HZ;

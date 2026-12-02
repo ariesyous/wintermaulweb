@@ -285,6 +285,23 @@ dialog::backdrop { background: #0b151da3; backdrop-filter: blur(3px); }
 .setup-resources span, #setup-towers small { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #e2dfcd; }
 .setup-resources i, #setup-towers i { color: var(--gold); }
 .setup-roster { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: 17px; padding: 20px 24px; }
+.team-setup { padding: 12px clamp(10px,3vw,24px); background: #1b2c35; border-bottom: 1px solid #4c6068; }
+.team-options, .room-actions { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; }
+.team-options label { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: #e7dfca; }
+.team-options select, .room-field input { min-width: 0; background: #172933; color: #f0e7d2; border: 1px solid #788989; border-radius: 2px; padding: 4px 7px; font: inherit; }
+.room-field { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 6px; margin-top: 8px; }
+.team-setup .secondary { padding: 4px 9px; }
+#room-status, #setup-team { margin: 6px 0 0; color: #d6ded9; font-size: 13px; }
+.room-actions:not(:empty) { margin-top: 4px; }
+#team-hud { position: absolute; z-index: 2; top: 12px; right: 13px; max-width: 56%; border: 1px solid #617078; padding: 4px 7px; background: #1b2b34ed; color: #eadbb9; }
+#team-hud summary { cursor: pointer; font-weight: 600; }
+#team-members { display: grid; gap: 3px; }
+#team-members button { text-align: left; color: #d9e5df; padding: 3px 2px; font-size: 12px; }
+@media (max-width: 500px) {
+  .room-field { grid-template-columns: minmax(0,1fr) auto; }
+  .room-field label { grid-column: 1/-1; }
+  #team-hud { top: 6px; right: 5px; }
+}
 .setup-choices { min-width: 0; padding: 0; margin: 0; border: 0; }
 .setup-choices legend, .setup-preview h3 { padding: 0; color: #efe2c6; font: 600 20px/1.2 var(--title); }
 .setup-choices legend { margin-bottom: 10px; }

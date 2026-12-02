@@ -20,7 +20,7 @@ import { Scene } from '@babylonjs/core/scene';
 import { createBattlefieldArt } from '../art/battlefield';
 import { animateTowerAttack, animateUnitModel, createBuilderModel, createCreepModel, createShipModel, createSummonModel, createTowerModel, foldFlightWings } from '../art/units';
 import { bloodlust } from '../game/outland';
-import { laneIds, lanes, mapBounds, mapSize, shipPosition, terrainHeight, type Lane, type Point } from '../game/map';
+import { laneColors, laneIds, lanes, mapBounds, mapSize, shipPosition, terrainHeight, type Lane, type Point } from '../game/map';
 import { TOWERS, isHumanTower, type RaceId } from '../game/towers';
 import { HZ, type CombatEvent, type DeathEvent, type Match, type TowerKind } from '../game/simulation';
 import { deathStyle } from '../art/deaths';
@@ -224,9 +224,9 @@ export class Battlefield {
     this.resize();
   }
 
-  private makeBuilder(race: RaceId) {
+  private makeBuilder(race: RaceId, local = true) {
     const model = createBuilderModel(this.scene,race);
-    for (const mesh of model.getChildMeshes()) mesh.metadata = {builder:true};
+    for (const mesh of model.getChildMeshes()) { mesh.metadata = {builder:local}; mesh.isPickable = local; }
     model.scaling.setAll(1.34);
     this.contact(model,.85);
     return model;
@@ -597,13 +597,29 @@ export class Battlefield {
     animateUnitModel(this.builder,seconds,game.builder.moving);
     this.ship.rotation.z = Math.sin(seconds * .72) * .012;
     const live = new Set<number>();
+    for (const [player,defender] of game.defenders.entries()) {
+      if (player === game.localPlayer) continue;
+      const id = -1-player;
+      const actor = this.actor(id,'allied-builder-'+defender.race,() => {
+        const model = this.makeBuilder(defender.race,false);
+        ring(this.scene,'allied builder color',.88,laneColors[defender.position]).parent = model;
+        return model;
+      });
+      actor.root.position.copyFrom(vec(defender.builder));
+      actor.root.rotation.y = defender.builder.heading;
+      animateUnitModel(actor.root,seconds,defender.builder.moving);
+      live.add(id);
+    }
     for (const t of game.towers) {
       const draft = t.work === 'queued';
       const kind = draft ? t.blueprint : t.kind;
       const actor = this.actor(t.id, 'tower-' + kind + (draft ? '-queued' : ''), () => {
         const model = createTowerModel(this.scene,kind);
         for (const mesh of model.getChildMeshes()) { mesh.metadata = {towerId:t.id}; if (draft) mesh.visibility = .46; }
-        if (!draft) this.contact(model,1.23);
+        if (!draft) {
+          this.contact(model,1.23);
+          if (game.defenders.length > 1) ring(this.scene,'defender color',.97,laneColors[game.defenders[t.owner].position]).parent = model;
+        }
         return model;
       });
       actor.root.position.copyFrom(vec(t));

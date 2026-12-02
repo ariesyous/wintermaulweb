@@ -111,15 +111,15 @@ export class Minimap {
       ctx.lineWidth=1; ctx.strokeStyle='#c4e0bb';
       for (const path of this.field.routePaths) strokePath(ctx,path);
       ctx.setLineDash([1,2]);
-      for (const chain of game.lane.routes) for (let i=0; i<chain.length-1; i++) {
+      for (const chain of game.routes.chains) for (let i=0; i<chain.length-1; i++) {
         if (chain[i].teleport) strokePath(ctx,[chain[i].center,chain[i+1].center]);
       }
       ctx.setLineDash([]);
     }
-    for (const chain of game.lane.routes) marker(ctx,chain[0].center,'#edac80',3);
-    for (const tower of game.towers) marker(ctx,tower,selected.includes(tower.id)?'#fff1ac':'#8ddba1',2.2);
+    for (const chain of game.routes.chains) marker(ctx,chain[0].center,'#edac80',3);
+    for (const tower of game.towers) marker(ctx,tower,selected.includes(tower.id) ? '#fff1ac' : game.defenders.length > 1 ? laneColors[game.defenders[tower.owner].position] : '#8ddba1',2.2);
     for (const creep of game.creeps) marker(ctx,creep,'#ff6d59',2);
-    marker(ctx,game.builder,'#ffda72',3.4);
+    for (const [i,defender] of game.defenders.entries()) marker(ctx,defender.builder,i === game.localPlayer ? '#ffda72' : laneColors[defender.position],3.4);
     ctx.strokeStyle='#17272f'; ctx.lineWidth=2.8;
     strokePath(ctx,this.field.viewCorners,true);
     ctx.strokeStyle='#fcf2d5'; ctx.lineWidth=1.2;

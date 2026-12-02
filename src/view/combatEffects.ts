@@ -340,7 +340,7 @@ export class CombatEffects {
       const age=(tick-e.tick)/HZ;
       if (e.type==='immolation') {
         const f=clamp(age/.64);
-        const star=game.race==='galaxy';
+        const star=game.towers.some(t => t.id === e.sourceId && t.kind === 'galaxy-night-star');
         this.ring({...e.at,y:.23},.9+8.4*f,star?0xb393ed:0xff9b32,(1-f)*.85);
         this.burst({...e.at,y:.6},age,.62,e.sourceId+e.tick,9,star?Glyph.Spark:Glyph.Flame,star?0xe4c7ff:0xffaa38,3.85,1.1);
       } else {
