@@ -14,6 +14,7 @@ import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
 import { CreateLines, CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
@@ -34,7 +35,7 @@ interface Input {
   move(p: Point, creep: number | undefined): void;
 }
 interface Actor {
-  root: TransformNode; type: string; health?: Mesh; status?: ReturnType<typeof ring>;
+  root: TransformNode; type: string; health?: AbstractMesh; status?: AbstractMesh; statusTint?: string;
   attack?: { heading: number; tick: number };
   hp?: number; hitAt?: number;
 }
@@ -123,6 +124,7 @@ export class Battlefield {
   private builder: TransformNode;
   private readonly ship: TransformNode;
   private readonly actors = new Map<number, Actor>();
+  private readonly markerSources = new Map<string,Mesh>();
   private readonly effects: CombatEffects;
   private readonly dying = new Map<DeathEvent,Corpse>();
   private readonly grid: Mesh;
@@ -131,6 +133,7 @@ export class Battlefield {
   private orderTime = 0;
   private readonly selectionRings = new Map<number, Mesh>();
   private readonly focus = new Vector3(0, 0, -2.5);
+  private useClassicAngle = true;
   private bearing = 0;
   private inclination = 0;
   private homeLane = lanes.red;
@@ -155,6 +158,7 @@ export class Battlefield {
   private gate?: { root: TransformNode; doors: TransformNode[]; herald: TransformNode; start: number };
   private scale = 1;
   private readonly plane = new Plane(0, 1, 0, 0);
+  private viewAxes: ArrayLike<number> = [];
   gridVisible = false;
   routeVisible = true;
   viewCorners: Point[] = [];
@@ -213,7 +217,7 @@ export class Battlefield {
     this.heldPaint = paint(scene,'reserved footprint','#b99258',.48);
     this.gateTimber = paint(scene,'frostgate timbers','#78898b');
     this.gateIron = paint(scene,'frostgate braces','#523c37');
-    this.effects = new CombatEffects(scene);
+    this.effects = new CombatEffects(scene,(at,radius) => this.inView(at,radius));
     this.tile = CreateGround('placement footprint',{width:1.97,height:1.97},scene);
     this.tile.material = this.ghostPaint;
     this.tile.isPickable = false;
@@ -225,29 +229,61 @@ export class Battlefield {
   }
 
   private makeBuilder(race: RaceId, local = true) {
-    const model = createBuilderModel(this.scene,race);
+    const model = createBuilderModel(this.scene,race,true);
     for (const mesh of model.getChildMeshes()) { mesh.metadata = {builder:local}; mesh.isPickable = local; }
     model.scaling.setAll(1.34);
     this.contact(model,.85);
     return model;
   }
 
+  private marker(key: string, make: () => Mesh): AbstractMesh {
+    if (!this.engine.getCaps().instancedArrays) {
+      const mesh = make();
+      mesh.isPickable = false;
+      return mesh;
+    }
+    let source = this.markerSources.get(key);
+    if (!source) {
+      source = make();
+      source.isVisible = source.isPickable = false;
+      source.freezeWorldMatrix();
+      this.markerSources.set(key,source);
+    }
+    const instance = source.createInstance(key);
+    instance.isPickable = false;
+    return instance;
+  }
+
+  private markerRing(name: string, radius: number, tint: string) {
+    return this.marker(name+tint,() => ring(this.scene,name,radius,tint));
+  }
+
   private contact(root: TransformNode, r: number) {
-    const shadow = CreateDisc('contact',{radius:r,tessellation:20},this.scene);
+    const shadow = this.marker('contact',() => {
+      const mesh = CreateDisc('contact',{radius:1,tessellation:20},this.scene);
+      mesh.material = this.shadowPaint;
+      return mesh;
+    });
     shadow.rotation.x = Math.PI / 2;
     shadow.position.y = .04;
-    shadow.scaling.y = .77;
+    shadow.scaling.set(r,.77*r,1);
     shadow.parent = root;
-    shadow.material = this.shadowPaint;
-    shadow.isPickable = false;
   }
 
   resize() {
     this.engine.resize();
     const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
     if (!aspect) return;
-    const b = this.homeLane.bounds;
-    const vertical = Math.max(b.maxZ-b.minZ+16, (b.maxX-b.minX+10)/aspect) / this.scale;
+    const portrait = aspect < 1;
+    // The original lane camera looked back at its center from (51,57,-25),
+    // swinging toward the long axis of the map on a portrait screen.
+    const x = portrait ? 8 : 51, z = portrait ? 56 : 25;
+    const bearing = Math.atan2(-x,z), inclination = Math.atan2(Math.hypot(x,z),57);
+    if (this.useClassicAngle) { this.bearing = bearing; this.inclination = inclination; }
+    const b = this.homeLane.bounds, width = b.maxX-b.minX, depth = b.maxZ-b.minZ;
+    const across = Math.cos(bearing)*width - Math.sin(bearing)*depth;
+    const up = (Math.cos(bearing)*depth - Math.sin(bearing)*width)*Math.cos(inclination);
+    const vertical = Math.max(portrait ? 44 : 29, up+2, Math.max(portrait ? 28 : 57,across+2)/aspect) / this.scale;
     this.camera.orthoTop = vertical / 2;
     this.camera.orthoBottom = -vertical / 2;
     this.camera.orthoRight = vertical * aspect / 2;
@@ -268,11 +304,19 @@ export class Battlefield {
     this.camera.rotation.set(Math.PI/2-this.inclination,this.bearing,0);
     this.scene.fogStart = 99*pullback;
     this.scene.fogEnd = 175*pullback;
-    this.camera.getViewMatrix(true);
+    this.viewAxes = this.camera.getViewMatrix(true).m;
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.viewCorners = [[0,0], [w,0], [w,h], [0,h]]
       .map(([x,y]) => this.groundAt(x, y))
       .filter((point): point is Point => point !== null);
+  }
+
+  // Project onto the camera axes before allocating a model. The vertical margin
+  // includes the terrain relief, flying units and the tops of towers.
+  private inView(at: Point, radius = 4) {
+    const x = at.x-this.focus.x, z = at.z-this.focus.z, m = this.viewAxes;
+    return Math.abs(x*m[0]+z*m[8]) <= this.camera.orthoRight!+radius &&
+      Math.abs(x*m[1]+z*m[9]) <= this.camera.orthoTop!+radius+8;
   }
 
   get cameraCenter(): Readonly<Point> { return this.focus; }
@@ -285,14 +329,17 @@ export class Battlefield {
 
   zoom(factor: number) { this.scale = Math.max(.1, Math.min(2.15,this.scale * factor)); this.resize(); }
   rotate(steps: number) {
+    this.useClassicAngle = false;
     this.bearing = (this.bearing + steps*Math.PI/12) % (2*Math.PI);
     this.updateCamera();
   }
   tilt(steps: number) {
+    this.useClassicAngle = false;
     this.inclination = Math.max(0,Math.min(Math.PI/3,this.inclination + steps*Math.PI/12));
     this.updateCamera();
   }
   fitMap() {
+    this.useClassicAngle = false;
     this.bearing = this.inclination = 0;
     this.scale *= 2*Math.min(this.camera.orthoRight!,this.camera.orthoTop!)/(mapSize+6);
     this.focus.set(mapBounds.minX+mapSize/2,0,mapBounds.minZ+mapSize/2);
@@ -305,7 +352,7 @@ export class Battlefield {
   }
   home(lane: Lane = this.previousGame?.lane ?? lanes.red) {
     this.homeLane = lane;
-    this.bearing = this.inclination = 0;
+    this.useClassicAngle = true;
     this.focus.set(lane.center.x,0,lane.center.z - (lane.id === 'gray' ? 2.5 : 0));
     this.scale = 1;
     this.resize();
@@ -494,12 +541,11 @@ export class Battlefield {
   }
 
   private beginDeath(event: DeathEvent) {
-    const actor=this.actors.get(event.id);
-    // A creature can spawn and die between two rendered frames at fast speed.
-    const root=actor?.root ?? createCreepModel(this.scene,event.kind);
+    if (event.kind !== 'archimonde' && !this.inView(event.at)) return;
+    this.actors.get(event.id)?.root.dispose();
     this.actors.delete(event.id);
-    actor?.health?.dispose();
-    actor?.status?.dispose();
+    // Fading corpses need independent material visibility, unlike the instanced living wave.
+    const root = createCreepModel(this.scene,event.kind);
     const meshes=root.getChildMeshes();
     for (const mesh of meshes) { mesh.isPickable=false; mesh.metadata=null; }
     this.dying.set(event,{root,meshes});
@@ -598,11 +644,11 @@ export class Battlefield {
     this.ship.rotation.z = Math.sin(seconds * .72) * .012;
     const live = new Set<number>();
     for (const [player,defender] of game.defenders.entries()) {
-      if (player === game.localPlayer) continue;
+      if (player === game.localPlayer || !this.inView(defender.builder)) continue;
       const id = -1-player;
       const actor = this.actor(id,'allied-builder-'+defender.race,() => {
         const model = this.makeBuilder(defender.race,false);
-        ring(this.scene,'allied builder color',.88,laneColors[defender.position]).parent = model;
+        this.markerRing('allied builder color',.88,laneColors[defender.position]).parent = model;
         return model;
       });
       actor.root.position.copyFrom(vec(defender.builder));
@@ -611,14 +657,15 @@ export class Battlefield {
       live.add(id);
     }
     for (const t of game.towers) {
+      if (!this.inView(t)) continue;
       const draft = t.work === 'queued';
       const kind = draft ? t.blueprint : t.kind;
       const actor = this.actor(t.id, 'tower-' + kind + (draft ? '-queued' : ''), () => {
-        const model = createTowerModel(this.scene,kind);
+        const model = createTowerModel(this.scene,kind,!draft);
         for (const mesh of model.getChildMeshes()) { mesh.metadata = {towerId:t.id}; if (draft) mesh.visibility = .46; }
         if (!draft) {
           this.contact(model,1.23);
-          if (game.defenders.length > 1) ring(this.scene,'defender color',.97,laneColors[game.defenders[t.owner].position]).parent = model;
+          if (game.defenders.length > 1) this.markerRing('defender color',.97,laneColors[game.defenders[t.owner].position]).parent = model;
         }
         return model;
       });
@@ -640,6 +687,7 @@ export class Battlefield {
       live.add(t.id);
     }
     for (const unit of game.summons) {
+      if (!this.inView(unit)) continue;
       const actor = this.actor(unit.id,unit.kind,() => {
         const model = createSummonModel(this.scene,unit.kind);
         for (const mesh of model.getChildMeshes()) mesh.isPickable = false;
@@ -651,8 +699,9 @@ export class Battlefield {
       live.add(unit.id);
     }
     for (const c of game.creeps) {
+      if (!this.inView(c)) continue;
       const actor = this.actor(c.id,c.kind,() => {
-        const model = createCreepModel(this.scene,c.kind);
+        const model = createCreepModel(this.scene,c.kind,true);
         for (const mesh of model.getChildMeshes()) { mesh.metadata = {creepId:c.id}; mesh.isPickable = true; }
         model.scaling.setAll(1.36);
         return model;
@@ -669,23 +718,23 @@ export class Battlefield {
       animateUnitModel(actor.root,seconds+c.id*.17,true);
       const chilled = c.coldUntil > game.tick || c.frostUntil > game.tick;
       const stunned = (c.stunUntil ?? 0) > game.tick;
-      const affected = chilled || stunned || !!c.acid || c.poison.length > 0;
-      if (affected && !actor.status) {
-        actor.status = ring(this.scene,'creep status',.51,'#9dde78');
-        actor.status.parent = actor.root;
-      }
-      if (actor.status) {
-        actor.status.setEnabled(affected);
-        actor.status.color.set(stunned ? 1 : .60,stunned ? .75 : chilled ? .87 : .91,chilled ? 1 : .35);
+      const tint = stunned ? (chilled ? '#ffbfff' : '#ffbf59') : chilled ? '#99deff' : c.acid || c.poison.length ? '#99e859' : undefined;
+      if (actor.statusTint !== tint) {
+        actor.status?.dispose();
+        actor.statusTint = tint;
+        actor.status = tint ? this.markerRing('creep status',.51,tint) : undefined;
+        if (actor.status) actor.status.parent = actor.root;
       }
       if (c.hp < c.maxHp) {
         if (!actor.health) {
-          actor.health = CreatePlane('health',{width:.93,height:.10},this.scene);
-          actor.health.material = this.hpPaint;
+          actor.health = this.marker('health',() => {
+            const mesh = CreatePlane('health',{width:.93,height:.10},this.scene);
+            mesh.material = this.hpPaint;
+            return mesh;
+          });
           actor.health.parent = actor.root;
           actor.health.billboardMode = Mesh.BILLBOARDMODE_ALL;
           actor.health.position.y = c.kind === 'archimonde' ? 3.55 : c.kind === 'wisp' ? 1.25 : 1.72;
-          actor.health.isPickable = false;
         }
         actor.health.scaling.x = Math.max(.03,c.hp/c.maxHp);
       }

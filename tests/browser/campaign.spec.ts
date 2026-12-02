@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startMatch } from './start-match';
+import { projectGray } from './gray-camera';
 import { blueprintCost, TOWERS, type TowerId } from '../../src/game/towers';
 import { dwarfDefense, forestDefense, galaxyDefense, goblinDefense, winningOrders } from '../winning-orders';
 
@@ -105,9 +106,9 @@ test('the production command cards and wave loop reach Archimonde, win, and rest
 
 async function selectOccupant(page:Page, x:number, z:number, kind:TowerId) {
   const rect=(await page.locator('#battle-canvas').boundingBox())!;
-  const scale=rect.height/Math.max(54,34*rect.height/rect.width);
-  for (const dx of [0,.35,-.35,.6,-.6]) {
-    await page.mouse.click(rect.x+rect.width/2+(x+dx)*scale,rect.y+rect.height/2-(z+2.5)*scale);
+  for (const height of [.85,1.12,.55,0,1.44]) {
+    const p = projectGray(rect,{x,z},height);
+    await page.mouse.click(rect.x+p.x,rect.y+p.y);
     const selected=await page.locator('#focus-portrait').getAttribute('src');
     if (selected?.endsWith('/'+kind+'.png') && await page.locator('#sell-action').isVisible()) return;
   }

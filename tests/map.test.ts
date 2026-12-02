@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { canBuildOnTerrain, distance, laneIds, lanes, pathingAt, worldPoint } from '../src/game/map';
 import { Match, HZ } from '../src/game/simulation';
+import { LaneRoutes } from '../src/game/lane';
 
 test('all 25 v4.3.2 entrances feed the boarding region through their original checkpoints', () => {
   assert.equal(laneIds.length,13);
@@ -50,6 +51,23 @@ test('Blue splits west and east, jumps between the native teleport rectangles, a
       assert.equal(creep.stage,index+1);
     }
   }
+});
+
+test('shared lane grids keep trial placements and previously committed paths independent', () => {
+  const active = laneIds.map(id => lanes[id]);
+  const old = new LaneRoutes([lanes.red.center],active);
+  const original = old.segments(false);
+  const towers = [lanes.red.center,lanes.gray.center];
+  const changed = new LaneRoutes(towers,active,old);
+  const rebuilt = new LaneRoutes(towers,active);
+  assert.notDeepEqual(changed.segments(false),original);
+  assert.deepEqual(old.segments(false),original);
+  assert.deepEqual(changed.segments(false),rebuilt.segments(false));
+  for (const [branch,chain] of changed.chains.entries()) for (let stage=0; stage<chain.length-1; stage++) {
+    assert.equal(changed.remainingAfter(stage,branch,false),rebuilt.remainingAfter(stage,branch,false));
+    assert.equal(changed.remainingAfter(stage,branch,true),rebuilt.remainingAfter(stage,branch,true));
+  }
+  assert.deepEqual(new LaneRoutes([lanes.red.center],active,changed).segments(false),original);
 });
 
 test('a defender can build downstream, and a closing wall in a horizontal maze is rejected', () => {

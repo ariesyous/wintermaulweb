@@ -1,16 +1,16 @@
 # Wintermaulweb
 
-A browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map for solo play or two-player co-op, with up to three optional bot teammates. Choose one of 13 defender positions and ten races, build along the connected lanes, and defend the ship through the existing 35-wave Classic Normal campaign.
+A browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map for solo play or two-player co-op, with optional bot teammates in any unclaimed lane. Choose one of 13 defender positions and ten races, build along the connected lanes, and defend the ship through the existing 35-wave Classic Normal campaign.
 
 [Play Wintermaulweb in your browser](https://ariesyous.github.io/wintermaulweb/). A desktop browser with WebGL and hardware acceleration is recommended.
 
 ## Play with a friend or bots
 
-1. Choose **Host co-op**, pick your race and lane, and set **Bot teammates** to zero through three. Copy the invite link and send it to your friend.
+1. Choose **Host co-op** and pick your race and lane. Under **Bot teammates**, choose a count or **Fill empty lanes with bots**. Copy the invite link and send it to your friend.
 2. Your friend opens the link, picks a different lane and race, and selects **Ready to play**. The host selects **Start co-op match**.
 3. Each defender has a builder and gold to spend in their own lane. Every occupied entrance sends creeps. Towers can catch leaks from upstream teammates, and all lanes share the ship’s 100 lives. A kill pays the defender whose entrance spawned the creep. The host controls pause, speed and the early wave start. Open **Team** on the battlefield to see a teammate’s gold and towers or jump to their builder.
 
-For a solo game with teammates, leave **Play mode** on **Solo** and choose a bot count. Bots spend their own income and build in downstream positions, starting with Gray when available. If a friend disconnects, **Continue with a bot** lets you finish the current match.
+For a solo game with teammates, leave **Play mode** on **Solo**. Filling the map adds 12 bots in solo play or 11 in co-op. Choosing one to three bots gives priority to downstream lanes, starting with Gray when available. Each bot spends its own income. If a friend disconnects, **Continue with a bot** lets you finish the current match.
 
 The invite link uses PeerJS Cloud for signalling and an ordered WebRTC data channel for play. Keep the host’s game tab open and visible. If the room service is unavailable, the host can select **Use direct invite**, send the generated link, and paste the friend’s **Reply code** into **Friend’s reply**. Both methods need a working WebRTC network path. [PeerJS connectivity](https://peerjs.com/client/getting-started)
 
@@ -46,7 +46,7 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
 | Cancel placement | **Escape** or right-click |
 | Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll to zoom. **View full map** fits the battlefield. With the minimap focused, arrow keys pan and **Home** returns to your lane |
-| Rotate or tilt the camera | Matches open directly overhead with north up. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the starting angle |
+| Rotate or tilt the camera | Matches open at the original angled perspective. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the starting angle |
 | Show the build grid or creep route | **G** or **R** |
 | Start a wave early | **Start wave** or **Space** during preparation |
 | Hear tower attacks, impacts, and enemy deaths | Click the **speaker** in the top bar. Click again to mute. |

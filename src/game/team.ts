@@ -11,17 +11,21 @@ export interface Defender extends Seat {
   nextSite: number;
 }
 
-export const maxBots = 3;
+export type BotSetting = 0 | 1 | 2 | 3 | 'fill';
+export function isBotSetting(value: unknown): value is BotSetting {
+  return value === 'fill' || value === 0 || value === 1 || value === 2 || value === 3;
+}
 
-export function makeTeam(humans: readonly Seat[], botCount: number): Seat[] {
-  if (!humans.length || humans.length > 2 || !Number.isInteger(botCount) || botCount < 0 || botCount > maxBots)
-    throw Error('Choose one or two players and up to three bots.');
+export function makeTeam(humans: readonly Seat[], bots: BotSetting): Seat[] {
+  if (!humans.length || humans.length > 2 || !isBotSetting(bots))
+    throw Error('Choose one or two players and a valid bot setting.');
   const occupied = new Set(humans.map(seat => seat.position));
   if (occupied.size !== humans.length) throw Error('Each defender needs a different lane.');
   // Put bots downstream of the human entrances, with Gray guarding the last approach.
   const downstream = humans.flatMap(seat => lanes[seat.position].routes.flatMap(chain => chain.map(node => node.lane)));
   const open = [...new Set<LaneId>(['gray', ...downstream, ...laneIds])].filter(id => !occupied.has(id));
-  return [...humans, ...open.slice(0,botCount).map(position => ({position, race:'human' as const, bot:true}))];
+  const positions = bots === 'fill' ? open : open.slice(0,bots);
+  return [...humans, ...positions.map(position => ({position, race:'human' as const, bot:true}))];
 }
 
 // Fill staggered rows across the lane, starting close to the builder and the creep route.

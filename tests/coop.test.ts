@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lanes } from '../src/game/map';
+import { lanes, laneIds } from '../src/game/map';
 import { isOrder, applyOrder } from '../src/game/orders';
 import { Match, HZ } from '../src/game/simulation';
 import { makeTeam, type Seat } from '../src/game/team';
@@ -8,6 +8,22 @@ import { makeTeam, type Seat } from '../src/game/team';
 const humans: Seat[] = [
   {position:'red',race:'human',bot:false}, {position:'blue',race:'orc',bot:false},
 ];
+test('fill reserves human picks and activates all 25 entrances with either one or two players', () => {
+  for (const people of [humans.slice(1),humans]) {
+    const team = makeTeam(people,'fill');
+    assert.deepEqual(team.slice(0,people.length),people);
+    assert.equal(team.filter(s => s.bot).length,13-people.length);
+    assert.deepEqual(new Set(team.map(s => s.position)),new Set(laneIds));
+    const game = new Match(42,people[0].race,people[0].position,team);
+    for (let t=0; t<8*HZ; t++) game.step();
+    const active = new Set(game.towers.filter(t => t.work === 'ready').map(t => t.owner));
+    for (const [player,seat] of team.entries()) assert.equal(active.has(player),seat.bot);
+    assert.equal(game.waveCount,250);
+    game.startWave(); game.step();
+    assert.equal(new Set(game.creeps.map(c => c.branch)).size,25);
+  }
+});
+
 test('teammates own distinct lanes, builders and wallets, and cannot command each other’s towers', () => {
   const game = new Match(42,'human','red',makeTeam(humans,2));
   assert.throws(() => makeTeam([humans[0],humans[0]],0));

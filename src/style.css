@@ -295,7 +295,7 @@ dialog::backdrop { background: #0b151da3; backdrop-filter: blur(3px); }
 .room-actions:not(:empty) { margin-top: 4px; }
 #team-hud { position: absolute; z-index: 2; top: 12px; right: 13px; max-width: 56%; border: 1px solid #617078; padding: 4px 7px; background: #1b2b34ed; color: #eadbb9; }
 #team-hud summary { cursor: pointer; font-weight: 600; }
-#team-members { display: grid; gap: 3px; }
+#team-members { display: grid; gap: 3px; max-height: min(45dvh, 22rem); overflow-y: auto; }
 #team-members button { text-align: left; color: #d9e5df; padding: 3px 2px; font-size: 12px; }
 @media (max-width: 500px) {
   .room-field { grid-template-columns: minmax(0,1fr) auto; }

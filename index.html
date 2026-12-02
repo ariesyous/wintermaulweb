@@ -79,7 +79,7 @@
             <button id="rotate-right" aria-label="Rotate camera right" title="Rotate right (Shift + scroll down)"><i class="ph ph-arrow-clockwise"></i></button>
             <button id="tilt-up" aria-label="Tilt toward overhead" title="Tilt toward overhead (Alt + scroll up)"><i class="ph ph-caret-up"></i></button>
             <button id="tilt-down" aria-label="Tilt toward the horizon" title="Tilt toward the horizon (Alt + scroll down)"><i class="ph ph-caret-down"></i></button>
-            <button id="reset-view" aria-label="Fit lane in view" title="Return to your lane, overhead and north-up"><i class="ph ph-corners-out"></i></button>
+            <button id="reset-view" aria-label="Fit lane in view" title="Return to your lane at the starting angle"><i class="ph ph-corners-out"></i></button>
             <button id="map-overview" aria-label="View full map" title="View full map"><i class="ph ph-map-trifold"></i></button>
             <button id="grid-button" aria-label="Keep build grid visible" aria-pressed="false" title="Keep build grid visible (G)"><i class="ph ph-grid-four"></i></button>
             <button id="route-button" aria-label="Show creep route" aria-pressed="true" title="Show creep route (R)"><i class="ph ph-path"></i></button>
@@ -151,7 +151,7 @@
         <section class="team-setup" aria-label="Match team">
           <div class="team-options">
             <label>Play mode <select id="team-mode"><option value="solo">Solo</option><option value="host">Host co-op</option><option value="guest">Join co-op</option></select></label>
-            <label>Bot teammates <select id="team-bots"><option value="0">None</option><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option></select></label>
+            <label>Bot teammates <select id="team-bots"><option value="0">None</option><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option><option value="fill">Fill empty lanes with bots</option></select></label>
           </div>
           <div id="room-panel" hidden>
             <div id="room-join-row" class="room-field" hidden><label for="room-join">Room invite</label><input id="room-join" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the invite link or room code"><button type="button" class="secondary" id="room-connect">Join room</button></div>

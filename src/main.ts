@@ -180,13 +180,17 @@ function refreshTeam() {
   el('team-hud').hidden = game.defenders.length === 1;
   if (game.defenders.length === 1) return;
   text('team-count','Team · '+game.defenders.length);
+  if (!el<HTMLDetailsElement>('team-hud').open) return;
+  const counts = game.defenders.map(() => 0);
+  for (const tower of game.towers) counts[tower.owner]++;
   const markup = game.defenders.map((s,i) => {
-    const towers = game.towers.filter(t => t.owner === i).length;
+    const towers = counts[i];
     const label = i === game.localPlayer ? 'You' : s.bot ? 'Bot' : 'Friend';
     return '<button data-player="'+i+'" data-towers="'+towers+'">'+label+' · '+lanes[s.position].name+' · '+s.gold+' gold · '+towers+(towers === 1 ? ' tower' : ' towers')+'</button>';
   }).join('');
   if (teamMarkup !== markup) { el('team-members').innerHTML = markup; teamMarkup = markup; }
 }
+el('team-hud').addEventListener('toggle',refreshTeam);
 el('team-members').addEventListener('click',e => {
   const target = (e.target as Element).closest<HTMLButtonElement>('[data-player]');
   if (target) board?.panTo(game.defenders[Number(target.dataset.player)].builder);
@@ -763,7 +767,7 @@ async function launch() {
         }
       },
     });
-    board.fitMap();
+    board.home(game.lane);
     await board.scene.whenReadyAsync();
     const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;

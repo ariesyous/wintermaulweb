@@ -1,5 +1,5 @@
 import { lanes } from '../game/map';
-import { makeTeam, type Seat } from '../game/team';
+import { isBotSetting, makeTeam, type BotSetting, type Seat } from '../game/team';
 import { RACES } from '../game/towers';
 import { readInvite } from '../net/peer';
 import type { TeamRoom } from '../net/room';
@@ -22,7 +22,7 @@ export class TeamLobby {
       if (this.mode.value === 'host') this.room.connect('host',false);
       this.refresh();
     });
-    this.bots.addEventListener('change',() => { room.bots = Number(this.bots.value); room.changed(); this.refresh(); });
+    this.bots.addEventListener('change',() => { room.bots = this.botSetting(); room.changed(); this.refresh(); });
     el('room-connect').addEventListener('click',() => this.joinRoom());
     el('room-direct').addEventListener('click',() => { this.reply.value = ''; room.connect('host',true); });
     el('room-retry').addEventListener('click',() => { this.reply.value = ''; room.connect('host',false); });
@@ -37,6 +37,10 @@ export class TeamLobby {
       e.preventDefault();
       if (field === this.join) this.joinRoom(); else void room.accept(field.value);
     });
+  }
+  private botSetting(): BotSetting {
+    const value = this.bots.value === 'fill' ? 'fill' : Number(this.bots.value);
+    return isBotSetting(value) ? value : 0;
   }
   available() {
     this.loaded = true;
@@ -53,13 +57,13 @@ export class TeamLobby {
   }
   reset() {
     this.room.close(); this.mode.value = 'solo'; this.join.value = this.reply.value = '';
-    this.room.bots = Number(this.bots.value);
+    this.room.bots = this.botSetting();
     if (readInvite(location.hash)) history.replaceState(null,'',location.pathname+location.search);
     this.refresh();
   }
   changed() { this.room.changed(); this.refresh(); }
   submit(solo: (team: Seat[]) => void) {
-    if (this.mode.value === 'solo') solo(makeTeam([this.seat()],Number(this.bots.value)));
+    if (this.mode.value === 'solo') solo(makeTeam([this.seat()],this.botSetting()));
     else if (this.mode.value === 'host') this.room.start();
     else this.room.toggleReady();
   }
@@ -84,13 +88,17 @@ export class TeamLobby {
     const humans = [this.seat()];
     if (room.remote && room.remote.position !== humans[0].position) humans.push(room.remote);
     if (guest) humans.reverse();
-    const roster = makeTeam(humans,guest && !linked ? 0 : Number(this.bots.value));
+    const setting = guest && !linked ? 0 : this.botSetting();
+    const roster = makeTeam(humans,setting);
     const description = el('setup-team');
     description.hidden = roster.length === 1;
-    if (!description.hidden) description.textContent = roster.map(s => {
+    const labels = (setting === 'fill' ? humans : roster).map(s => {
       const label = s.bot ? 'Bot' : s.position === this.seat().position ? 'You' : 'Friend';
       return label+' · '+lanes[s.position].name+' ('+RACES[s.race].shortName+')';
-    }).join('   /   ');
+    });
+    if (setting === 'fill') labels.push(host && !room.remote ? 'Bots fill all lanes after your friend picks' :
+      (roster.length-humans.length)+' bots · all '+roster.length+' lanes defended');
+    description.textContent = labels.join('   /   ');
     const select = el<HTMLSelectElement>('setup-position');
     for (const option of select.options) option.disabled = linked && room.remote?.position === option.value;
     this.start.disabled = !this.loaded || (host && !(linked && room.remote && room.ready)) || (guest && !(linked && room.remote));

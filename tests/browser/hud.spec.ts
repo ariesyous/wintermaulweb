@@ -38,7 +38,7 @@ test('the minimap pans the playing field and fits the lane without issuing a bui
   const movedX = await entryX(), movedY = await entryY();
   await map.press('ArrowDown');
   await expect.poll(entryY).toBeLessThan(movedY - 10);
-  await expect.poll(entryX).toBeCloseTo(movedX, 0);
+  await expect.poll(entryX).toBeGreaterThan(movedX + 10);
   await map.press('Home');
   await expect.poll(entryX).toBeCloseTo(homeX, 0);
   await expect(page.locator('#detail-label')).toHaveText('Placing blueprint');

@@ -156,7 +156,7 @@ export class Match {
   }
 
   private updateRoutes() {
-    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints], this.activeLanes);
+    this.routes = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...this.heldFootprints], this.activeLanes, this.routes);
     this.routeRevision++;
     if (!this.wave.flying) for (const c of this.creeps) this.repath(c);
   }
@@ -174,7 +174,7 @@ export class Match {
     if (this.heldFootprints.some(h => overlaps(h, p) && (h.x !== p.x || h.z !== p.z)))
       return no('A sold tower still holds this footprint until the creeps pass.');
     if (!replacingHeld && this.creeps.some(c => distance(c, p) <= CLASSIC.antiJuggleRadius / 64)) return no('A creep is too close to build here.');
-    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p], this.activeLanes);
+    const trial = new LaneRoutes([...this.towers.filter(t => t !== except), ...this.heldFootprints, p], this.activeLanes, this.routes);
     if (!trial.open || (!this.wave.flying && this.creeps.some(c => trial.steps(c, c.stage, c.branch) < 0)))
       return no('This tower would block the route. Leave a way through the checkpoints.');
     return yes('Ready to build');
@@ -291,7 +291,7 @@ export class Match {
   private releaseFootprints() {
     for (const held of [...this.heldFootprints]) {
       const rest = this.heldFootprints.filter(h => h !== held);
-      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest], this.activeLanes);
+      const trial = new LaneRoutes([...this.towers.filter(t => t.work !== 'queued'), ...rest], this.activeLanes, this.routes);
       if (!this.wave.flying && this.creeps.some(c => trial.steps(c,c.stage,c.branch) < this.routes.steps(c,c.stage,c.branch))) continue;
       this.heldFootprints = rest;
       this.updateRoutes();

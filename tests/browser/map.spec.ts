@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { startMatch } from './start-match';
+import { projectGray } from './gray-camera';
+import { lanes } from '../../src/game/map';
 
 test('choose a position on the original map and play both entrances', async ({page}) => {
   await page.goto('/');
@@ -25,26 +27,29 @@ test('choose a position on the original map and play both entrances', async ({pa
   await expect(page.locator('#phase-clock')).toHaveText('20 left');
 });
 
-test('the overhead camera rotates and tilts independently of zoom and still picks the same ground tile', async ({page}) => {
+test('the classic angled camera rotates, tilts and zooms, then restores the home view and ground picking', async ({page}) => {
   await startMatch(page);
   const field=page.locator('#battle-canvas'), entry=page.locator('#entry-pin');
   const box=(await field.boundingBox())!;
   const sx=()=>entry.evaluate(node=>parseFloat(node.style.left));
   const sy=()=>entry.evaluate(node=>parseFloat(node.style.top));
   await expect(entry).toBeVisible();
-  await expect.poll(sx).toBeCloseTo(box.width/2,0);
-  const homeY=await sy();
+  const expected = projectGray(box,lanes.gray.routes[0][0].center,1.7);
+  const homeX=expected.x, homeY=expected.y;
+  expect(homeX).toBeGreaterThan(box.width/2+100);
+  await expect.poll(sx).toBeCloseTo(homeX,0);
+  await expect.poll(sy).toBeCloseTo(homeY,0);
   await field.hover();
   await page.keyboard.down('Shift');
   await page.mouse.wheel(0,120);
   await page.keyboard.up('Shift');
-  await expect.poll(sx).toBeLessThan(box.width/2-25);
+  await expect.poll(sx).toBeLessThan(homeX-25);
   const oneTurn=await sx();
   await page.getByRole('button',{name:'Rotate camera left'}).click();
-  await expect.poll(sx).toBeCloseTo(box.width/2,0);
+  await expect.poll(sx).toBeCloseTo(homeX,0);
   await expect.poll(sy).toBeCloseTo(homeY,0);
   await field.dispatchEvent('wheel',{deltaY:50,deltaMode:0,shiftKey:true});
-  await expect.poll(sx).toBeLessThan(box.width/2-5);
+  await expect.poll(sx).toBeLessThan(homeX-5);
   expect(await sx()).toBeGreaterThan(oneTurn+5);
   await field.dispatchEvent('wheel',{deltaY:50,deltaMode:0,shiftKey:true});
   await expect.poll(sx).toBeCloseTo(oneTurn,0);
@@ -64,12 +69,12 @@ test('the overhead camera rotates and tilts independently of zoom and still pick
 
   for (let i=0;i<6;i++) await page.getByRole('button',{name:'Rotate camera right'}).click();
   await page.locator('#card-base').click();
-  const scale=box.height/54;
-  await field.click({position:{x:box.width/2-2.5*scale,y:box.height/2-4*scale}});
+  const tile={x:4,z:0};
+  await field.click({position:projectGray(box,tile,0,1,6)});
   await expect(page.locator('#gold')).toHaveText('145');
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Fit lane in view'}).click();
-  await field.click({position:{x:box.width/2+4*scale,y:box.height/2-2.5*scale}});
+  await field.click({position:projectGray(box,tile,1.1)});
   await expect(page.locator('#sell-action')).toBeVisible();
   await page.getByRole('button',{name:'View full map'}).click();
   await expect(page.locator('#ship-pin')).toBeVisible();

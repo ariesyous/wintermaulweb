@@ -1,4 +1,4 @@
-import data from './map-4.3.2.json';
+import data from './map-4.3.2.json' with {type:'json'};
 
 export interface Point { x: number; z: number }
 export interface Bounds { minX: number; minZ: number; maxX: number; maxZ: number }

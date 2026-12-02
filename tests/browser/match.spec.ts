@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startMatch } from './start-match';
+import { projectGray } from './gray-camera';
 
 async function openLane(page: Page) {
   await startMatch(page);
@@ -94,15 +95,15 @@ test('a Human defense advances past Wind Riders to the midgame forecast', async 
 // real pointer hits the model. Playwright sends the browser's actual click pair.
 async function towerPosition(page: Page,x: number,z: number,zoom=1) {
   const rect = (await page.locator('#battle-canvas').boundingBox())!;
-  const scale = rect.height*zoom/Math.max(54,34*rect.height/rect.width);
-  return {x:rect.x+rect.width/2+x*scale,y:rect.y+rect.height/2-(z+2.5)*scale};
+  const p = projectGray(rect,{x,z},1.1,zoom);
+  return {x:rect.x+p.x,y:rect.y+p.y};
 }
 
 test('double-click selects every visible matching tower and keeps group spending explicit', async ({page}) => {
   await openLane(page);
   for (const z of [-4,0,4]) for (const x of [-6,-3,0,3,6,9]) await placeAt(page,'1',x,z);
   await placeAt(page,'3',3,-10);
-  await placeAt(page,'1',-11,17);
+  await placeAt(page,'1',-11,-16);
   await fastPlay(page);
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:40_000});
   await page.getByRole('button',{name:'Change game speed'}).click();

@@ -4,7 +4,7 @@ import { SpriteManager } from '@babylonjs/core/Sprites/spriteManager';
 import type { Scene } from '@babylonjs/core/scene';
 import { CELL, createCombatAtlas, Glyph } from '../art/combatAtlas';
 import { deathStyle } from '../art/deaths';
-import { terrainHeight } from '../game/map';
+import { terrainHeight, type Point } from '../game/map';
 import { rainOfFire } from '../game/outland';
 import { dazzle, kingsWrath } from '../game/dwarves';
 import { mine, rocketBarrage, rocketVolley } from '../game/goblins';
@@ -96,7 +96,7 @@ export class CombatEffects {
   private used = 0;
   private previousUsed = 0;
   private view: ArrayLike<number> = [];
-  constructor(private scene: Scene) {
+  constructor(private scene: Scene, private inView: (p: Point, radius: number) => boolean) {
     this.manager = new SpriteManager('Battlefield combat','',LIMIT,CELL,scene,.005,Texture.BILINEAR_SAMPLINGMODE);
     this.manager.texture = createCombatAtlas(scene);
     this.manager.disableDepthWrite = true;
@@ -110,7 +110,7 @@ export class CombatEffects {
     this.previousUsed = 0;
   }
   private put(glyph: Glyph, p: Position, width: number, height: number, tint: number, alpha = 1, angle = 0) {
-    if (this.used >= LIMIT || alpha < .025 || width <= .015 || height <= .015) return;
+    if (this.used >= LIMIT || alpha < .025 || width <= .015 || height <= .015 || !this.inView(p,Math.max(width,height)/2)) return;
     let sprite = this.pool[this.used];
     if (!sprite) {
       sprite = new Sprite('combat',this.manager);

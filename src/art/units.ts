@@ -2,6 +2,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js'
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Geometry } from '@babylonjs/core/Meshes/geometry.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
+import { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import type { Scene } from '@babylonjs/core/scene.js';
@@ -1869,7 +1870,7 @@ const recipes: Partial<Record<ModelKind, () => Carving[]>> = {
   zergling:() => creature('crab',0x806b6d,0xd7b495,.88), archimonde,
 };
 const carvings = new Map<ModelKind, Carving[]>();
-interface SceneArt { solid: StandardMaterial; light: StandardMaterial; geometries: Map<string, Geometry>; }
+interface SceneArt { solid: StandardMaterial; light: StandardMaterial; geometries: Map<string, Geometry>; instanceSources: Map<string,Mesh>; }
 const sceneArt = new WeakMap<Scene, SceneArt>();
 const animationRigs = new WeakMap<TransformNode, { kind: ModelKind; parts: Map<string, TransformNode>; }>();
 
@@ -1885,7 +1886,7 @@ function paletteFor(scene: Scene): SceneArt {
   light.specularColor = Color3.Black();
   light.disableLighting = true;
   light.emissiveColor = Color3.White();
-  const art = { solid, light, geometries: new Map<string, Geometry>() };
+  const art = { solid, light, geometries: new Map<string, Geometry>(), instanceSources: new Map<string,Mesh>() };
   sceneArt.set(scene, art);
   return art;
 }
@@ -1903,7 +1904,8 @@ function geometryFor(scene: Scene, art: SceneArt, key: string, source: Surface):
   return geometry;
 }
 
-function createModel(scene: Scene, kind: ModelKind): TransformNode {
+function createModel(scene: Scene, kind: ModelKind, batch = false): TransformNode {
+  const instanced = batch && scene.getEngine().getCaps().instancedArrays;
   const root = new TransformNode(kind, scene);
   let design = carvings.get(kind);
   if (!design) {
@@ -1921,23 +1923,35 @@ function createModel(scene: Scene, kind: ModelKind): TransformNode {
     for (const layer of ['solid', 'light'] as const) {
       const source = part[layer];
       if (!source.indices.length) continue;
-      const mesh = new Mesh(`${kind}-${part.name}-${layer}`, scene);
-      mesh.parent = pivot;
-      geometryFor(scene, art, mesh.name, source).applyToMesh(mesh);
-      mesh.material = art[layer];
-      mesh.useVertexColors = true;
-      mesh.hasVertexAlpha = false;
-      mesh.receiveShadows = layer === 'solid';
-      mesh.isPickable = true;
+      const name = `${kind}-${part.name}-${layer}`;
+      let mesh = instanced ? art.instanceSources.get(name) : undefined;
+      if (!mesh) {
+        mesh = new Mesh(name,scene);
+        geometryFor(scene,art,name,source).applyToMesh(mesh);
+        mesh.material = art[layer];
+        mesh.useVertexColors = true;
+        mesh.hasVertexAlpha = false;
+        mesh.receiveShadows = layer === 'solid';
+        if (instanced) {
+          mesh.isVisible = mesh.isPickable = false;
+          mesh.freezeWorldMatrix();
+          art.instanceSources.set(name,mesh);
+        }
+      }
+      // Joints still animate and pick independently. Matching joints share a GPU draw.
+      const joint = instanced ? new InstancedMesh(name,mesh) : mesh;
+      joint.parent = pivot;
     }
   }
   animationRigs.set(root, { kind, parts });
   return root;
 }
 
-export function createTowerModel(scene: Scene, kind: TowerModelKind): TransformNode { return createModel(scene, kind); }
-export function createCreepModel(scene: Scene, kind: CreepModelKind): TransformNode { return createModel(scene, kind); }
-export function createBuilderModel(scene: Scene, race: RaceId = 'human'): TransformNode { return createModel(scene,RACES[race].portrait); }
+export function createTowerModel(scene: Scene, kind: TowerModelKind, batch = false): TransformNode { return createModel(scene,kind,batch); }
+export function createCreepModel(scene: Scene, kind: CreepModelKind, batch = false): TransformNode {
+  return createModel(scene,kind,batch);
+}
+export function createBuilderModel(scene: Scene, race: RaceId = 'human', batch = false): TransformNode { return createModel(scene,RACES[race].portrait,batch); }
 export function createSummonModel(scene: Scene, kind: SummonKind): TransformNode { return createModel(scene,kind); }
 export function createShipModel(scene: Scene): TransformNode { return createModel(scene, 'ship'); }
 

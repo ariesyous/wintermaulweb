@@ -10,19 +10,37 @@ export function overlaps(a: Point, b: Point): boolean {
 
 // The original anti-block grid covers one construction area. Its entrance and exit
 // approach the nearest boundary cell, including when the next region is outside it.
+const grids = new Map<LaneId,{terrain: Uint8Array; neighbors: number[][]}>();
 class Maze {
   private readonly width: number;
   private readonly height: number;
   private readonly blocked: Uint8Array;
   private readonly fields = new Map<number, Int16Array>();
+  private readonly links = new Map<Checkpoint,Point[]>();
+  private readonly neighbors: number[][];
   constructor(private lane: Lane, footprints: readonly Point[]) {
     const bounds = lane.bounds;
     this.width = bounds.maxX - bounds.minX;
     this.height = bounds.maxZ - bounds.minZ;
-    this.blocked = Uint8Array.from({length: this.width * this.height}, (_, i) => {
-      const p = this.point(i);
-      return pathingAt(p.x,p.z) === '#' ? 1 : 0;
-    });
+    let grid = grids.get(lane.id);
+    if (!grid) {
+      const terrain = Uint8Array.from({length:this.width*this.height}, (_,i) => {
+        const p = this.point(i);
+        return pathingAt(p.x,p.z) === '#' ? 1 : 0;
+      });
+      const neighbors = Array.from(terrain,(_,i) => {
+        const next: number[] = [];
+        if (i >= this.width) next.push(i-this.width);
+        if (i % this.width > 0) next.push(i-1);
+        if (i % this.width < this.width-1) next.push(i+1);
+        if (i < terrain.length-this.width) next.push(i+this.width);
+        return next;
+      });
+      grid = {terrain,neighbors};
+      grids.set(lane.id,grid);
+    }
+    this.neighbors = grid.neighbors;
+    this.blocked = footprints.length ? grid.terrain.slice() : grid.terrain;
     for (const p of footprints) {
       for (const dx of [-.5,.5]) for (const dz of [-.5,.5]) {
         this.blocked[this.index(p.x+dx,p.z+dz)] = 1;
@@ -38,14 +56,6 @@ class Maze {
     const b = this.lane.bounds;
     return {x:b.minX + i % this.width + .5, z:b.minZ + Math.floor(i/this.width) + .5};
   }
-  private neighbors(i: number) {
-    const result: number[] = [];
-    if (i >= this.width) result.push(i-this.width);
-    if (i % this.width > 0) result.push(i-1);
-    if (i % this.width < this.width-1) result.push(i+1);
-    if (i < this.blocked.length-this.width) result.push(i+this.width);
-    return result;
-  }
   private field(target: Point): Int16Array {
     const dest = this.index(target.x,target.z);
     const cached = this.fields.get(dest);
@@ -59,13 +69,19 @@ class Maze {
     let end = 1;
     for (let n=0; n<end; n++) {
       const current = queue[n];
-      for (const next of this.neighbors(current)) {
+      for (const next of this.neighbors[current]) {
         if (this.blocked[next] || field[next] >= 0) continue;
         field[next] = field[current]+1;
         queue[end++] = next;
       }
     }
     return field;
+  }
+  link(from: Checkpoint, to: Checkpoint): Point[] {
+    // Each native checkpoint has one successor, even where entrances merge.
+    let path = this.links.get(from);
+    if (!path) { path = this.path(from.center,to.center); this.links.set(from,path); }
+    return path;
   }
   steps(from: Point, to: Point) { return this.field(to)[this.index(from.x,from.z)]; }
   path(from: Point, to: Point): Point[] {
@@ -75,7 +91,7 @@ class Maze {
     const path = [this.point(i)];
     let previousDirection = 0;
     while (field[i] > 0) {
-      const next = this.neighbors(i).find(n => field[n] === field[i]-1)!;
+      const next = this.neighbors[i].find(n => field[n] === field[i]-1)!;
       if (next-i === previousDirection) path.pop();
       previousDirection = next-i;
       path.push(this.point(next));
@@ -93,12 +109,14 @@ for (const id of laneIds) for (const chain of lanes[id].routes) {
 }
 export class LaneRoutes {
   private readonly mazes = new Map(emptyMazes);
-  private readonly remaining: number[][];
+  private readonly layouts = new Map<LaneId,string>();
+  private readonly walkingDistances = new Map<Checkpoint,number>();
+  private readonly flyingDistances = new Map<Checkpoint,number>();
   readonly chains: Checkpoint[][];
   // Reject walls even in an unoccupied downstream position.
   readonly open: boolean;
 
-  constructor(footprints: readonly Point[], lane: Lane | readonly Lane[] = lanes.gray) {
+  constructor(footprints: readonly Point[], lane: Lane | readonly Lane[] = lanes.gray, previous?: LaneRoutes) {
     const occupied = new Map<LaneId,Point[]>();
     for (const p of footprints) {
       const area = buildArea(p);
@@ -107,7 +125,12 @@ export class LaneRoutes {
       tiles.push(p);
       occupied.set(area.id, tiles);
     }
-    for (const [id,tiles] of occupied) this.mazes.set(id,new Maze(lanes[id],tiles));
+    for (const [id,tiles] of occupied) {
+      const layout = tiles.map(p => p.x+','+p.z).join('|');
+      this.layouts.set(id,layout);
+      const maze = previous?.layouts.get(id) === layout ? previous.mazes.get(id)! : new Maze(lanes[id],tiles);
+      this.mazes.set(id,maze);
+    }
     this.chains = 'routes' in lane ? lane.routes : lane.flatMap(area => area.routes);
     this.open = true;
     for (const [from,to] of walkingLinks) {
@@ -116,19 +139,6 @@ export class LaneRoutes {
         break;
       }
     }
-    this.remaining = this.chains.map(chain => {
-      const lengths = chain.slice(1).map(() => 0);
-      for (let i = lengths.length-2; i >= 0; i--) {
-        const from = chain[i+1], to = chain[i+2];
-        let length = lengths[i+1], previous = from.center;
-        if (!from.teleport) for (const p of this.mazes.get(to.lane)!.path(previous,to.center)) {
-          length += distance(previous,p);
-          previous = p;
-        }
-        lengths[i] = length;
-      }
-      return lengths;
-    });
   }
   node(stage: number, branch = 0) { return this.chains[branch][stage+1]; }
   entered(p: Point, stage: number, branch = 0) { return contains(this.node(stage,branch).bounds,p); }
@@ -137,16 +147,30 @@ export class LaneRoutes {
     return this.mazes.get(node.lane)!.steps(p,node.center);
   }
   path(p: Point, stage: number, branch = 0) {
-    const node = this.node(stage,branch);
-    return this.mazes.get(node.lane)!.path(p,node.center);
+    const from = this.chains[branch][stage], node = this.node(stage,branch);
+    const maze = this.mazes.get(node.lane)!;
+    return p.x === from.center.x && p.z === from.center.z ? maze.link(from,node) : maze.path(p,node.center);
   }
   remainingAfter(stage: number, branch: number, flying: boolean) {
-    if (!flying) return this.remaining[branch][stage];
-    const chain = this.chains[branch];
+    const chain = this.chains[branch], node = chain[stage+1];
+    const distances = flying ? this.flyingDistances : this.walkingDistances;
+    const cached = distances.get(node);
+    if (cached !== undefined) return cached;
     let length = 0;
-    for (let i=stage+1; i<chain.length-1; i++) {
-      if (!chain[i].teleport) length += distance(chain[i].center,chain[i+1].center);
+    if (flying) {
+      for (let i=stage+1; i<chain.length-1; i++) {
+        if (!chain[i].teleport) length += distance(chain[i].center,chain[i+1].center);
+      }
+    } else if (stage+2 < chain.length) {
+      const to = chain[stage+2];
+      length = this.remainingAfter(stage+1,branch,false);
+      let from = node.center;
+      if (!node.teleport) for (const p of this.mazes.get(to.lane)!.link(node,to)) {
+        length += distance(from,p);
+        from = p;
+      }
     }
+    distances.set(node,length);
     return length;
   }
   // Separate polylines at each teleport so the map never shows a walk across a cliff.

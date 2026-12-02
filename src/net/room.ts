@@ -1,7 +1,7 @@
 import { lanes } from '../game/map';
 import { applyOrder, isOrder, positiveId, record, type Order } from '../game/orders';
 import type { Match, Result } from '../game/simulation';
-import { makeTeam, maxBots, type Seat } from '../game/team';
+import { makeTeam, isBotSetting, type BotSetting, type Seat } from '../game/team';
 import { RACES } from '../game/towers';
 import { PeerLink, type Role } from './peer';
 
@@ -18,7 +18,7 @@ function validSeat(s: unknown): s is Seat {
   return record(s) && s.bot === false && typeof s.position === 'string' && Object.hasOwn(lanes,s.position)
     && typeof s.race === 'string' && Object.hasOwn(RACES,s.race);
 }
-const botCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= maxBots;
+const protocolVersion = 2;
 
 // Reliable, ordered messages give both simulations the same commands at the same ticks.
 // The host owns the clock and binds remote commands to the guest's seat.
@@ -28,7 +28,7 @@ export class TeamRoom {
   playing = false;
   ready = false;
   direct = false;
-  bots = 0;
+  bots: BotSetting = 0;
   remote?: Seat;
   share = '';
   status = '';
@@ -88,7 +88,7 @@ export class TeamRoom {
     catch { if (this.link === link) this.status = 'That reply could not be read. Paste the entire reply from this invite.'; }
     this.hooks.update();
   }
-  private send(message: Record<string,unknown>) { this.link?.send({version:1,...message}); }
+  private send(message: Record<string,unknown>) { this.link?.send({version:protocolVersion,...message}); }
   private publishLobby() {
     this.send({type:'lobby', revision:this.revision, host:this.hooks.seat(), bots:this.bots});
   }
@@ -133,7 +133,8 @@ export class TeamRoom {
   clock(paused: boolean, speed: number) {
     if (!this.playing || this.role !== 'host') return;
     const game = this.hooks.game();
-    if (this.lastTick >= 0 && game.tick-this.lastTick < 2 && paused === this.sharedPaused && speed === this.sharedSpeed && !(game.ended && game.tick !== this.lastTick)) return;
+    // Let the guest display every host simulation update, including at normal speed.
+    if (this.lastTick === game.tick && paused === this.sharedPaused && speed === this.sharedSpeed) return;
     this.lastTick = game.tick; this.sharedPaused = paused; this.sharedSpeed = speed;
     this.send({type:'clock',tick:game.tick,paused,speed});
   }
@@ -145,16 +146,16 @@ export class TeamRoom {
   }
   private receive(m: unknown) {
     if (!record(m) || !this.online) return;
-    if (m.version !== 1) { this.dropped('Both players need the same game version. Reload and create a new room.'); return; }
+    if (m.version !== protocolVersion) { this.dropped('Both players need the same game version. Reload and create a new room.'); return; }
     if (!this.playing) {
-      if (m.type === 'lobby' && this.role === 'guest' && validSeat(m.host) && botCount(m.bots) && Number.isSafeInteger(m.revision)) {
+      if (m.type === 'lobby' && this.role === 'guest' && validSeat(m.host) && isBotSetting(m.bots) && Number.isSafeInteger(m.revision)) {
         this.remote = m.host; this.bots = m.bots; this.revision = Number(m.revision); this.ready = false;
         this.hooks.reserve(m.host); this.publishPick();
       } else if (m.type === 'pick' && this.role === 'host' && validSeat(m.guest) && m.revision === this.revision) {
         if (m.guest.position === this.hooks.seat().position) { this.publishLobby(); return; }
         this.remote = m.guest; this.ready = m.ready === true;
       } else if (m.type === 'start' && this.role === 'guest' && validSeat(m.host) && validSeat(m.guest) &&
-          m.host.position !== m.guest.position && botCount(m.bots) && typeof m.seed === 'number' && Number.isSafeInteger(m.seed)) {
+          m.host.position !== m.guest.position && isBotSetting(m.bots) && typeof m.seed === 'number' && Number.isSafeInteger(m.seed)) {
         this.playing = true;
         this.hooks.begin(makeTeam([m.host,m.guest],m.bots),1,m.seed);
       }
