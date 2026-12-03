@@ -66,6 +66,9 @@ function ring(scene: Scene, name: string, radius: number, hex: string) {
 function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
   const positions: number[] = [];
   const indices: number[] = [];
+  const colors: number[] = [];
+  const chevron = [[-.32,-.31],[.08,-.31],[.39,0],[.08,.31],[-.32,.31],[.00,0]];
+  const rim = color('#235755'), face = color('#9bdecc');
   let until = 0.4;
   for (let i = 1; i < path.length; i++) {
     const a = path[i - 1], b = path[i];
@@ -75,10 +78,19 @@ function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
     for (; until < len; until += 1.8) {
       const x = a.x + dx * until, z = a.z + dz * until;
       const base = positions.length / 3;
-      for (const [forward, side] of [[-.32,-.31],[.08,-.31],[.39,0],[.08,.31],[-.32,.31],[.00,0]]) {
-        positions.push(x + dx * forward - dz * side, terrainHeight({x,z})+.085, z + dz * forward + dx * side);
+      for (const scale of [1, .72]) {
+        const tint = scale === 1 ? rim : face;
+        for (const [forward, side] of chevron) {
+          const px = x + (dx * forward - dz * side) * scale, pz = z + (dz * forward + dx * side) * scale;
+          positions.push(px, terrainHeight({x:px,z:pz})+.085, pz);
+          colors.push(tint.r,tint.g,tint.b,1);
+        }
       }
-      for (const j of [0,1,5,1,2,5,2,3,5,3,4,5]) indices.push(base + j);
+      for (let j = 0; j < 6; j++) {
+        const a = base + j, b = base + (j+1)%6;
+        indices.push(a,b,b+6,a,b+6,a+6);
+      }
+      for (const j of [0,1,5,1,2,5,2,3,5,3,4,5]) indices.push(base + 6 + j);
     }
     until -= len;
   }
@@ -86,6 +98,7 @@ function routeArrows(scene: Scene, path: Point[], material: StandardMaterial) {
   const geometry = new VertexData();
   geometry.positions = positions;
   geometry.indices = indices;
+  geometry.colors = colors;
   geometry.applyToMesh(mesh);
   mesh.material = material;
   mesh.isPickable = false;
@@ -210,7 +223,7 @@ export class Battlefield {
     grid.alpha = .32;
     grid.isPickable = false;
     this.grid = grid;
-    this.routePaint = paint(scene,'route paint','#408984',.76);
+    this.routePaint = paint(scene,'route paint','#ffffff',.91);
     this.ghostPaint = paint(scene,'blueprint foundation','#40c5a3',.46);
     this.shadowPaint = paint(scene,'contact shadow','#21363b',.27);
     this.hpPaint = paint(scene,'creep health','#62e4b3');

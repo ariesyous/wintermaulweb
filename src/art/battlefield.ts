@@ -2,116 +2,16 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Mesh } from '@babylonjs/core/Meshes/mesh';
-import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
-import { laneIds, laneColors, lanes, mapOrigin, terrain, terrainHeight, worldPoint } from '../game/map';
+import { laneIds, laneColors, lanes, mapBounds, mapOrigin, mapSize, shipPosition, terrain, worldPoint } from '../game/map';
+import { courtInlay, entranceBeacons, lighthouse, ridgeRuins } from './landmarks';
+import { cone, contactShadow, PaintedMesh, relief, TURN, unitNormal, UP, type Point } from './paintedMesh';
+import { clamp, mixColor, PaintRandom, ridgeScenery, smooth, snowCover, waterColor, waterLevelAt } from './landscape';
 
-type Point = [number, number, number];
 type Footprint = { x: number; z: number; size: number };
-const UP: Point = [0, 1, 0];
-const TURN = Math.PI * 2;
-const relief = (x: number, z: number) => terrainHeight({x,z});
-const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 
-function smooth(low: number, high: number, value: number): number {
-  const t = clamp((value - low) / (high - low));
-  return t * t * (3 - 2 * t);
-}
-
-function mixColor(first: number, second: number, blend: number): number {
-  const t = clamp(blend);
-  const channel = (shift: number) => Math.round(((first >> shift) & 255) * (1 - t) + ((second >> shift) & 255) * t);
-  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
-}
-
-class PaintRandom {
-  constructor(private state = 0x27f0a34b) {}
-
-  value(): number {
-    this.state = (Math.imul(this.state, 1664525) + 1013904223) >>> 0;
-    return this.state / 4294967296;
-  }
-
-  between(min: number, max: number): number {
-    return min + (max - min) * this.value();
-  }
-}
-
-function unitNormal(a: Point, b: Point, c: Point): Point {
-  const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
-  const cx = c[0] - a[0], cy = c[1] - a[1], cz = c[2] - a[2];
-  const nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
-  const length = Math.hypot(nx, ny, nz) || 1;
-  return [nx / length, ny / length, nz / length];
-}
-
-/** Bake the scenery by material. A forest of spruces costs a single draw call. */
-class PaintedMesh {
-  private positions: number[] = [];
-  private normals: number[] = [];
-  private colors: number[] = [];
-  private indices: number[] = [];
-
-  triangle(a: Point, b: Point, c: Point, color: number, face: Point | null = UP, colorB = color, colorC = color, alpha: Point = [1, 1, 1]): void {
-    const normal = unitNormal(a, b, c);
-    const inward = face !== null && normal[0] * face[0] + normal[1] * face[1] + normal[2] * face[2] < 0;
-    const sign = inward ? -1 : 1;
-    const index = this.positions.length / 3;
-    this.positions.push(...a, ...b, ...c);
-    for (let i = 0; i < 3; i++) this.normals.push(normal[0] * sign, normal[1] * sign, normal[2] * sign);
-    const tones = [color, colorB, colorC];
-    for (let i = 0; i < 3; i++) {
-      const tone = tones[i];
-      this.colors.push(((tone >> 16) & 255) / 255, ((tone >> 8) & 255) / 255, (tone & 255) / 255, alpha[i]);
-    }
-    this.indices.push(index, index + (inward ? 1 : 2), index + (inward ? 2 : 1));
-  }
-
-  quad(a: Point, b: Point, c: Point, d: Point, color: number, face: Point = UP): void {
-    this.triangle(a, b, c, color, face);
-    this.triangle(a, c, d, color, face);
-  }
-
-  finish(name: string, scene: Scene, material: StandardMaterial, translucent = false) {
-    if (this.indices.length === 0) return;
-    const mesh = new Mesh(name, scene);
-    const data = new VertexData();
-    data.positions = this.positions;
-    data.normals = this.normals;
-    data.indices = this.indices;
-    data.colors = this.colors;
-    if (material.diffuseTexture) {
-      const uvs: number[] = [];
-      for (let i = 0; i < this.positions.length; i += 3) uvs.push(this.positions[i] / 10.8, this.positions[i + 2] / 10.8);
-      data.uvs = uvs;
-    }
-    data.applyToMesh(mesh);
-    mesh.material = material;
-    mesh.useVertexColors = true;
-    mesh.hasVertexAlpha = translucent;
-    mesh.isPickable = false;
-    mesh.receiveShadows = !translucent;
-    mesh.freezeWorldMatrix();
-    return mesh;
-  }
-}
-
-function cone(mesh: PaintedMesh, x: number, y: number, z: number, bottom: number, top: number, height: number, sides: number, color: number, turn = 0): void {
-  for (let i = 0; i < sides; i++) {
-    const a = turn + i * TURN / sides, b = turn + (i + 1) * TURN / sides;
-    const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
-    const p: Point = [x + ca * bottom, y, z + sa * bottom];
-    const q: Point = [x + cb * bottom, y, z + sb * bottom];
-    const r: Point = [x + cb * top, y + height, z + sb * top];
-    const s: Point = [x + ca * top, y + height, z + sa * top];
-    mesh.quad(p, q, r, s, color, [ca + cb, 0.15, sa + sb]);
-    if (top > 0) mesh.triangle([x, y + height, z], s, r, color);
-  }
-}
-
-/** A seamless brush texture for wind-packed snow. Mipmaps keep its fine strokes quiet at map scale. */
-function terrainGrain(scene: Scene, paving = false): RawTexture {
+/** Small, tileable brush marks for snow, exposed rock and wind on the water. */
+function terrainGrain(scene: Scene, surface: 'snow' | 'cliff' | 'water'): RawTexture {
   const size = 256;
   const random = new PaintRandom(53683);
   const field = (cols: number, rows: number) => {
@@ -130,15 +30,19 @@ function terrainGrain(scene: Scene, paving = false): RawTexture {
     for (let x = 0; x < size; x++) {
       const u = x / size, v = z / size, direction = v + u + .026 * Math.sin(u * TURN);
       const wind = striae(u, direction), ice = crystal(u, direction);
-      let grain = 239 + 12*cloud(u,v) + 15*wind + 8*ice + random.between(-2,2);
-      if (paving) {
-        const row = Math.floor(v*8), column = u*4 + (row%2)/2;
-        const along = column % 1, across = v*8 % 1;
-        const joint = Math.min(along,1-along,across/2,(1-across)/2);
-        grain = 224 + 9*cloud(u,v) + 6*ice + 10*Math.cos(row*19+(Math.floor(column)%4)*5)
-          - 36*(1-smooth(.008,.038,joint));
+      const cloudiness = cloud(u,v);
+      let grain = 233 + 18 * cloudiness + 12 * wind + 6 * ice + random.between(-2,2);
+      if (surface === 'cliff') {
+        const bedding = v*6 + .40*Math.sin(TURN*u) + .48*cloudiness + .12*wind;
+        const layer = bedding - Math.floor(bedding);
+        const fissure = Math.abs(Math.sin(TURN*(u*3 + .11*Math.sin(TURN*v) + .08*wind)));
+        grain = 204 + 24*cloudiness + 11*ice + 27*(1-smooth(.08,.25,layer))
+          - 48*(1-smooth(.015,.09,1-layer)) - 37*(1-smooth(.03,.13,fissure));
+      } else if (surface === 'water') {
+        const crest = Math.sin(TURN * (v*12 + .51*Math.sin(TURN*u) + .48*cloudiness + .1*wind));
+        grain = 220 + 16*cloudiness + 27*smooth(.76,.99,crest)*smooth(-.32,.54,wind);
       }
-      grain = Math.round(clamp(grain,155,255));
+      grain = Math.round(clamp(grain,105,255));
       const i = (z * size + x) * 4;
       pixels[i] = grain - 2;
       pixels[i + 1] = grain;
@@ -151,17 +55,6 @@ function terrainGrain(scene: Scene, paving = false): RawTexture {
   return texture;
 }
 
-function contactShadow(mesh: PaintedMesh, x: number, z: number, width: number, depth: number, opacity: number): void {
-  const center: Point = [x, relief(x, z) + .06, z];
-  const ring: Point[] = [];
-  for (let i = 0; i < 12; i++) {
-    const angle = TURN * i / 12;
-    const px = x + Math.cos(angle) * width - Math.sin(angle) * depth * .3;
-    const pz = z + Math.sin(angle) * depth;
-    ring.push([px, relief(px, pz) + .06, pz]);
-  }
-  for (let i = 0; i < ring.length; i++) mesh.triangle(center, ring[i], ring[(i + 1) % ring.length], 0x143e4c, UP, 0x254451, 0x254451, [opacity, 0, 0]);
-}
 
 function spruceShadow(mesh: PaintedMesh, x: number, z: number, height: number, width: number): void {
   // The scene's sun points (0.58, -0.94, 0.32). Project the crown along that ray.
@@ -191,13 +84,13 @@ function spruce(mesh: PaintedMesh, shadows: PaintedMesh, tree: Footprint, random
   cone(mesh, x, y, z, width * .2, width * .1, h * .73, 6, 0x63503e);
   contactShadow(shadows, x + width * .15, z + width * .12, width * 1.31, width * 1.38, .37);
   spruceShadow(shadows, x, z, h, width);
-  const tierCount = h > 4 ? 5 : 4;
+  const tierCount = h > 4 ? 4 : 3;
   for (let tier = 0; tier < tierCount; tier++) {
     const t = tier / tierCount;
     const cx = x + lean * t, cz = z + .43 * lean * t;
     const base = y + h * (.18 + t * .78);
     const radius = width * (1 - t * .84);
-    const top: Point = [cx + lean * .15, base + h * (.31 - t * .085), cz];
+    const top: Point = [cx + lean * .15, base + h * (.38 - t * .085), cz];
     if (tier === tierCount - 1) top[1] = y + h;
     const turn = random.between(0, TURN);
     const needles: Point[] = [], snow: Point[] = [];
@@ -216,11 +109,13 @@ function spruce(mesh: PaintedMesh, shadows: PaintedMesh, tree: Footprint, random
       const j = (i + 1) % count;
       const out: Point = [needles[i][0] - cx, .16, needles[i][2] - cz];
       const hue = random.between(.15, .64) + t * .20;
-      const green = mixColor(0x153f3b, 0x518477, hue + .09 * Math.sin(x));
+      const green = mixColor(0x17493d, 0x51806b, hue + .09 * Math.sin(x));
       const litSnow = mixColor(0x91bdcd, 0xe9e8d8, frost * .74 + random.between(0, .18) + t * .25);
-      const white = mixColor(green, litSnow, .23 + frost * .72 + t * .18);
+      const exposure = .54 - .26 * out[0] / radius + .17 * out[2] / radius;
+      const white = mixColor(green, litSnow, frost * exposure + t * .27 + random.between(.04,.20));
       mesh.triangle([cx, base + h * .04, cz], needles[j], needles[i], mixColor(green, 0x14393a, .52), out);
-      mesh.quad(needles[i], needles[j], snow[j], snow[i], green, out);
+      mesh.triangle(needles[i], needles[j], snow[j], green, out, green, mixColor(green,white,.55));
+      mesh.triangle(needles[i], snow[j], snow[i], green, out, mixColor(green,white,.55), mixColor(green,white,.65));
       mesh.triangle(snow[i], snow[j], top, white, UP, mixColor(white, 0x77a1ac, .13), mixColor(white, 0xc6d8cf, .22));
     }
   }
@@ -286,28 +181,109 @@ function lamp(mesh: PaintedMesh, glow: PaintedMesh, x: number, y: number, z: num
 }
 
 
-function paintedGround(land: PaintedMesh, paving: PaintedMesh, water: PaintedMesh, random: PaintRandom) {
-  // Icecrown dirt, rough dirt, dark ice, brick, runes, tile, ice, squares and snow.
-  const colors = [0x81918e,0x8c9e9b,0x527582,0x7f9197,0x566f7b,0x889b9d,
-    0x92bdc8,0x738e98,0xc7d6d7,0x808578,0xa3a29b];
+function paintedGround(land: PaintedMesh, cliffs: PaintedMesh, paving: PaintedMesh, drift: PaintedMesh, water: PaintedMesh) {
+  const courts = laneIds.map(id => lanes[id].bounds);
   const vertices = terrain.tiles.map((row, j) => Array.from(row, (tile, i) => {
-    const x = mapOrigin.x + i*2, z = mapOrigin.z + j*2;
-    const p: Point = [x, relief(x,z), z];
-    const base = colors[parseInt(tile,36)];
-    return {p, tone: mixColor(base, 0xe4e7de, random.between(0,.14))};
+    const x = mapOrigin.x + i * 2, z = mapOrigin.z + j * 2, y = relief(x, z);
+    const p: Point = [x, y, z], snow = snowCover(x, z);
+    const court = courts.find(b => x >= b.minX - 2 && x <= b.maxX + 2 && z >= b.minZ - 2 && z <= b.maxZ + 2);
+    const edge = court ? Math.min(x - court.minX, court.maxX - x, z - court.minZ, court.maxZ - z) : 0;
+    const drift = Math.max(.48 * smooth(.24,.86,snow),
+      (1 - smooth(-2, 5, edge + 3 * Math.sin(x * .37 + z * .31))) * (.23 + snow * .71));
+    const slate = mixColor(tile === '4' ? 0x869faa : 0xc3cbd2, 0xfff3db, snow * .75);
+    const snowfield = mixColor(tile === '2' ? 0x426a79 : 0x719298, 0xe0e9df, .16 + .80 * snow);
+    const cliff = mixColor(0x365169, 0xa8c8c8, .08 + .32 * snow + .51 * smooth(-2, 2.4, y));
+    return {p, slate, snowfield, cliff, drift};
   }));
-  for (let j=0; j<vertices.length-1; j++) for (let i=0; i<vertices[j].length-1; i++) {
-    const [a,b,c,d] = [vertices[j][i], vertices[j][i+1], vertices[j+1][i+1], vertices[j+1][i]];
-    const surface = '3457a'.includes(terrain.tiles[j][i]) ? paving : land;
-    surface.triangle(a.p,b.p,c.p,a.tone,UP,b.tone,c.tone);
-    surface.triangle(a.p,c.p,d.p,a.tone,UP,c.tone,d.tone);
-    const wet = [terrain.water[j][i],terrain.water[j][i+1],terrain.water[j+1][i+1],terrain.water[j+1][i]];
-    if (wet.every(w => w === '.')) continue;
-    const level = wet.includes('^') ? -1.4 : -3.4;
-    const sea = (p: Point): Point => [p[0],level,p[2]];
-    const blue = ([x,,z]: Point) => mixColor(0x1c4459,0x558994,.42+.19*Math.sin(x*.2+z*.34)+.12*Math.cos(z*.6-x*.07));
-    water.triangle(sea(a.p),sea(b.p),sea(c.p),blue(a.p),UP,blue(b.p),blue(c.p));
-    water.triangle(sea(a.p),sea(c.p),sea(d.p),blue(a.p),UP,blue(c.p),blue(d.p));
+  for (let j = 0; j < vertices.length - 1; j++) for (let i = 0; i < vertices[j].length - 1; i++) {
+    const corners = [vertices[j][i], vertices[j][i+1], vertices[j+1][i+1], vertices[j+1][i]];
+    const heights = corners.map(v => v.p[1]);
+    const high = Math.max(...heights), steep = high - Math.min(...heights) > .85;
+    const paved = !steep && high < 1.4 && '013457a'.includes(terrain.tiles[j][i]);
+    const wet = [terrain.water[j][i], terrain.water[j][i+1], terrain.water[j+1][i+1], terrain.water[j+1][i]];
+    const level = wet.includes('^') ? -1.4 : wet.includes('~') ? -3.4 : undefined;
+    const tone = paved ? 'slate' : steep ? 'cliff' : 'snowfield';
+    const surface = paved ? paving : steep ? cliffs : land;
+    for (const k of [1, 2]) {
+      const [a, b, c] = [corners[0], corners[k], corners[k+1]];
+      surface.triangle(a.p, b.p, c.p, a[tone], UP, b[tone], c[tone]);
+      if (paved && Math.max(a.drift, b.drift, c.drift) > .01) {
+        const dust = ([x,y,z]: Point): Point => [x, y+.014, z];
+        drift.triangle(dust(a.p), dust(b.p), dust(c.p), 0xc2d3d5, UP, 0xc2d3d5, 0xc2d3d5, [a.drift, b.drift, c.drift]);
+      }
+      if (level !== undefined) {
+        const sea = ([x,,z]: Point): Point => [x, level, z];
+        const blue = ([x,y,z]: Point) => waterColor(x, z, level - y);
+        water.triangle(sea(a.p), sea(b.p), sea(c.p), blue(a.p), UP, blue(b.p), blue(c.p));
+      }
+    }
+  }
+}
+
+/** Carry the terrain beyond the playable boundary into a broken ice shelf. */
+function outerCoast(land: PaintedMesh, water: PaintedMesh) {
+  const {minX, minZ, maxX, maxZ} = mapBounds;
+  const rings: Point[][] = [[], [], [], [], []];
+  for (let side = 0; side < 4; side++) for (let t = 0; t < mapSize; t += 2) {
+    const x = [minX + t, maxX, maxX - t, minX][side];
+    const z = [minZ, minZ + t, maxZ, maxZ - t][side];
+    const nx = (x - minX) / mapSize * 2 - 1, nz = (z - minZ) / mapSize * 2 - 1;
+    const y = relief(x, z), shore = smooth(-5, 1, y);
+    const ridge = snowCover(x * .63, z * .63), chip = Math.sin(x * 1.7 + z * 2.1);
+    const at = (offset: number, height: number): Point => [x + nx * offset, height, z + nz * offset];
+    rings[0].push(at(0, y));
+    rings[1].push(at(3 + ridge * 2, y + shore * (1.1 + 2.8 * ridge)));
+    rings[2].push(at(7 + ridge * 4, -5.7 + shore * (6 + 6 * ridge + chip)));
+    rings[3].push(at(13 + ridge * 6, -6 + shore * (3 + 2.8 * ridge)));
+    rings[4].push(at(17 + ridge * 9, -6.4));
+  }
+  for (let i = 0; i < rings[0].length; i++) {
+    const next = (i + 1) % rings[0].length;
+    for (let band = 0; band < rings.length - 1; band++) {
+      const a = rings[band][i], b = rings[band][next], c = rings[band+1][next], d = rings[band+1][i];
+      const shade = (p: Point) => mixColor(band < 2 ? 0x789393 : 0x354f60, 0xe4ece0,
+        smooth(-2, 7, p[1]) * (.56 + .44 * snowCover(p[0], p[2])));
+      land.triangle(a, b, c, shade(a), UP, shade(b), shade(c));
+      land.triangle(a, c, d, shade(a), UP, shade(c), shade(d));
+    }
+  }
+  const corners = [[minX,minZ], [maxX,minZ], [maxX,maxZ], [minX,maxZ]];
+  for (let i = 0; i < 4; i++) {
+    const reach = ([x,z]: number[], margin: number): Point => [
+      x + (x === minX ? -margin : margin), -3.41, z + (z === minZ ? -margin : margin)];
+    const a = corners[i], b = corners[(i+1)%4];
+    water.triangle(reach(a,0), reach(b,0), reach(b,190), 0x27586a, UP, 0x27586a, 0x162f40);
+    water.triangle(reach(a,0), reach(b,190), reach(a,190), 0x27586a, UP, 0x162f40, 0x162f40);
+  }
+}
+
+function packIce(mesh: PaintedMesh, water: PaintedMesh, random: PaintRandom) {
+  for (let row = mapBounds.minZ + 2; row < mapBounds.maxZ; row += 4.5) {
+    for (let col = mapBounds.minX + 2; col < mapBounds.maxX; col += 4.5) {
+      const x = col + random.between(-1.6, 1.6), z = row + random.between(-1.6, 1.6);
+      const level = waterLevelAt(x, z);
+      if (level === undefined || random.value() > .22 + .52 * snowCover(x*.61,z*.61)
+        || Math.hypot(x - shipPosition.x, z - shipPosition.z) < 7) continue;
+      const radius = random.between(.45, 1.85), turn = random.between(0, TURN);
+      const rim: Point[] = [];
+      for (let i = 0; i < 6; i++) {
+        const angle = turn + i * TURN / 6, r = radius * random.between(.68, 1.13);
+        rim.push([x + r * Math.cos(angle), level + .13, z + r * .68 * Math.sin(angle)]);
+      }
+      if (rim.some(([px,,pz]) => relief(px, pz) > level - .18)) continue;
+      const top: Point = [x + radius * .12, level + .19, z];
+      const snow = mixColor(0x81acb9, 0xd2ded6, random.value());
+      const reflection = mixColor(waterColor(x,z,level-relief(x,z)),0x9fcbd0,.32);
+      for (let i = 0; i < rim.length; i++) {
+        const a = rim[i], b = rim[(i+1) % rim.length];
+        mesh.triangle(a, b, top, snow, UP, snow, 0xc9d9d9);
+        mesh.quad(a, b, [b[0], level-.06, b[2]], [a[0], level-.06, a[2]], 0x538e9e, [a[0]-x, 0, a[2]-z]);
+        if (i < 3) {
+          const wake = (p: Point, scale: number): Point => [x + (p[0]-x)*scale, level+.018, z + (p[2]-z)*scale];
+          water.quad(wake(a,1.32),wake(b,1.32),wake(b,i === 2 ? 1.32 : 1.42),wake(a,i === 0 ? 1.32 : 1.42),reflection);
+        }
+      }
+    }
   }
 }
 
@@ -320,6 +296,7 @@ function rune(mesh: PaintedMesh, x: number, z: number, scale: number, angle: num
   }
   mesh.quad(point(.32,angle),point(.12,angle+1.57),point(.32,angle+Math.PI),point(.12,angle-1.57),tone);
 }
+
 
 function mapScenery(stone: PaintedMesh, glow: PaintedMesh, shadows: PaintedMesh, random: PaintRandom) {
   for (const [rawcode, nativeX, nativeY, turn, size] of terrain.props) {
@@ -337,16 +314,34 @@ function mapScenery(stone: PaintedMesh, glow: PaintedMesh, shadows: PaintedMesh,
     }
   }
   for (const id of laneIds) {
-    const lane = lanes[id], start = lane.routes[0];
+    const lane = lanes[id];
     const tint = parseInt(laneColors[id].slice(1),16);
-    for (const node of start.slice(1,3)) rune(stone,node.center.x,node.center.z,1.9,.25*Math.PI,tint);
-    // A small pennant beside each entrance identifies its defender from the battlefield.
-    const {x,z} = start[0].center;
-    const dx = start[1].center.x-x, dz = start[1].center.z-z;
-    const len = Math.hypot(dx,dz);
-    const px = x+dz/len*2.9, pz = z-dx/len*2.9, py = relief(px,pz);
-    cone(stone,px,py,pz,.14,.09,2.6,6,0x6a6250);
-    stone.triangle([px,py+2.5,pz],[px+1.15,py+2.2,pz+.15],[px,py+1.7,pz],tint,null);
+    courtInlay(stone,lane,tint);
+    entranceBeacons(stone,glow,shadows,lane,tint);
+    for (const node of lane.routes[0].slice(1,3)) rune(stone,node.center.x,node.center.z,1.65,TURN/8,mixColor(0x67777d,tint,.55));
+  }
+}
+
+function woodedRidges(scene: Scene, paint: StandardMaterial, soft: StandardMaterial) {
+  const stands = ridgeScenery();
+  const chunks = new Map<string, typeof stands[number][]>();
+  for (const stand of stands) {
+    const key = `${Math.floor((stand.x-mapOrigin.x)/32)},${Math.floor((stand.z-mapOrigin.z)/32)}`;
+    const group = chunks.get(key);
+    if (group) group.push(stand);
+    else chunks.set(key,[stand]);
+  }
+  const random = new PaintRandom(0x73707275);
+  for (const [key, group] of chunks) {
+    const trees = new PaintedMesh(), shadows = new PaintedMesh();
+    for (const stand of group) {
+      const {x,z,size,kind} = stand;
+      if (kind === 'spruce') spruce(trees,shadows,stand,random);
+      else if (kind === 'crag') crag(trees,shadows,x,z,size,size*random.between(.7,1.15),random);
+      else iceSpire(trees,x,z,size,size*.23,random);
+    }
+    trees.finish('Ridgeline '+key,scene,paint);
+    shadows.finish('Ridgeline shadows '+key,scene,soft,{translucent:true});
   }
 }
 
@@ -393,14 +388,26 @@ export function createBattlefieldArt(scene: Scene): void {
   paint.specularColor = Color3.Black();
   paint.backFaceCulling = false;
   const groundPaint = paint.clone('Wind-packed snow');
-  groundPaint.diffuseTexture = terrainGrain(scene);
-  const brickPaint = paint.clone('Runed paving');
-  brickPaint.diffuseTexture = terrainGrain(scene,true);
+  groundPaint.diffuseTexture = terrainGrain(scene,'snow');
+  const cliffPaint = paint.clone('Stratified ice and slate');
+  cliffPaint.diffuseTexture = terrainGrain(scene,'cliff');
+  const slatePaint = paint.clone('Frosted flagstones');
+  const slate = new Texture(`${import.meta.env.BASE_URL}art/scenery/frosted-slate.webp`, scene);
+  slate.wrapU = slate.wrapV = Texture.WRAP_ADDRESSMODE;
+  slate.uScale = slate.vScale = 1.23;
+  slatePaint.diffuseTexture = slate;
   const luminous = new StandardMaterial('Flame and sea paint', scene);
   luminous.disableLighting = true;
   luminous.emissiveColor = Color3.White();
   luminous.specularColor = Color3.Black();
   luminous.backFaceCulling = false;
+  const seaPaint = luminous.clone('Glacial water');
+  const ripples = terrainGrain(scene,'water');
+  seaPaint.diffuseTexture = ripples;
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  scene.onBeforeRenderObservable.add(() => {
+    if (!motion.matches) ripples.vOffset = (ripples.vOffset + Math.min(scene.getEngine().getDeltaTime(),100) * .000016) % 1;
+  });
   const soft = new StandardMaterial('Painted contact shadows', scene);
   soft.disableLighting = true;
   soft.emissiveColor = Color3.White();
@@ -410,16 +417,26 @@ export function createBattlefieldArt(scene: Scene): void {
   soft.disableDepthWrite = true;
 
   const random = new PaintRandom();
-  const land = new PaintedMesh(), paving = new PaintedMesh(), masonry = new PaintedMesh();
-  const water = new PaintedMesh(), glow = new PaintedMesh(), shadows = new PaintedMesh();
-  paintedGround(land,paving,water,random);
+  const land = new PaintedMesh(), paving = new PaintedMesh(), cliffs = new PaintedMesh();
+  const masonry = new PaintedMesh(), coast = new PaintedMesh();
+  const water = new PaintedMesh(), glow = new PaintedMesh(), shadows = new PaintedMesh(), drift = new PaintedMesh();
+  paintedGround(land,cliffs,paving,drift,water);
+  outerCoast(coast,water);
+  packIce(masonry,water,random);
   mapScenery(masonry,glow,shadows,random);
-  for (const surface of [land.finish('Icecrown terrain',scene,groundPaint), paving.finish('Icecrown paving',scene,brickPaint)]) {
+  ridgeRuins(masonry,glow,shadows);
+  lighthouse(masonry,glow,shadows);
+  for (const surface of [land.finish('Icecrown terrain',scene,groundPaint),
+    cliffs.finish('Icecrown escarpments',scene,cliffPaint,{cliffFace:true}), paving.finish('Icecrown paving',scene,slatePaint)]) {
     if (surface) surface.metadata = {mapTerrain:true};
   }
-  water.finish('Frozen inlet', scene, luminous);
+  coast.finish('Outer ice shelf',scene,groundPaint);
+  const snow = drift.finish('Blown snow',scene,soft,{translucent:true});
+  if (snow) snow.alphaIndex = -2;
+  water.finish('Frozen inlet', scene, seaPaint);
   masonry.finish('Map landmarks', scene, paint);
   glow.finish('Watch fires', scene, luminous);
-  shadows.finish('Ground shadows', scene, soft, true);
+  shadows.finish('Ground shadows', scene, soft, {translucent:true});
+  woodedRidges(scene,paint,soft);
   void harbor(scene, paint).catch(error => console.warn('Harbor scenery could not load.', error));
 }
