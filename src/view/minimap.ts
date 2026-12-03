@@ -100,6 +100,17 @@ function drawShip(ctx: CanvasRenderingContext2D) {
   ctx.moveTo(-2.5,1); ctx.lineTo(.4,4.7); ctx.lineTo(.4,1); ctx.closePath();
   ctx.stroke(); ctx.fill(); ctx.restore();
 }
+function drawWaypoints(ctx: CanvasRenderingContext2D, lane: Lane) {
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = 'bold 8.5px sans-serif';
+  lane.waypoints.forEach(({center},i) => {
+    ctx.save(); ctx.translate(center.x,center.z); ctx.scale(1,-1);
+    ctx.beginPath(); ctx.arc(0,0,5.1,0,2*Math.PI);
+    ctx.fillStyle='#202a34'; ctx.fill(); ctx.lineWidth=1.2; ctx.strokeStyle='#ffdf8b'; ctx.stroke();
+    ctx.fillStyle='#fff3cf'; ctx.fillText(String(i+1),0,.45); ctx.restore();
+  });
+  ctx.restore();
+}
 export function drawStartingPosition(canvas: HTMLCanvasElement, lane: Lane) {
   const ctx=drawMap(canvas,lane);
   for (const chain of lane.routes) {
@@ -113,6 +124,7 @@ export function drawStartingPosition(canvas: HTMLCanvasElement, lane: Lane) {
     marker(ctx,chain[0].center,laneColors[lane.id],3);
   }
   drawShip(ctx);
+  drawWaypoints(ctx,lane);
 }
 export function laneAt(p: Point) { return laneIds.find(id => contains(lanes[id].bounds,p)); }
 
@@ -162,5 +174,6 @@ export class Minimap {
     strokePath(ctx,this.field.viewCorners,true);
     ctx.strokeStyle='#fcf2d5'; ctx.lineWidth=1.2;
     strokePath(ctx,this.field.viewCorners,true);
+    drawWaypoints(ctx,game.lane);
   }
 }

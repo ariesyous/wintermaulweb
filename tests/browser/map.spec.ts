@@ -3,6 +3,24 @@ import { startMatch } from './start-match';
 import { projectGray } from './gray-camera';
 import { lanes } from '../../src/game/map';
 
+test('Gray’s numbered waypoints stay on their checkpoint cells with the route hidden on desktop and phone',async ({page}) => {
+  await startMatch(page);
+  await page.keyboard.press('r');
+  const field = page.locator('#battle-canvas');
+  for (const viewport of [{width:1200,height:780},{width:390,height:740}]) {
+    await page.setViewportSize(viewport);
+    const box = (await field.boundingBox())!;
+    for (const [i,node] of lanes.gray.waypoints.entries()) {
+      const pin = page.getByRole('img',{name:'Creep waypoint '+(i+1),exact:true});
+      const point = projectGray(box,node.center,.08);
+      await expect(pin).toBeVisible(); await expect(pin).toHaveText(String(i+1));
+      await expect.poll(() => pin.evaluate(p=>parseFloat(p.style.left))).toBeCloseTo(point.x,0);
+      await expect.poll(() => pin.evaluate(p=>parseFloat(p.style.top))).toBeCloseTo(point.y,0);
+      await expect(pin).toHaveCSS('pointer-events','none');
+    }
+  }
+});
+
 test('choose a position on the original map and play both entrances', async ({page}) => {
   await page.goto('/');
   const intro=page.getByRole('dialog',{name:'Defend the ship'});

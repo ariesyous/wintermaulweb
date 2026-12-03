@@ -152,26 +152,28 @@ const room = new TeamRoom({
       setupPosition.value = laneIds.find(lane => lane !== host.position)!; previewPosition();
     }
   },
-  begin: beginTeam,
+  begin: beginMatch,
   step: () => game.step(e => { if (!document.hidden && remoteCombat.length < 400) remoteCombat.push(e); }),
-  update: () => lobby.refresh(),
-  lost(reason) {
-    if (game.ended) return;
-    disconnected = true;
-    audioMix?.silence();
-    showDialog('Co-op match','Teammate disconnected','<p>'+reason+' You can keep defending this ship with a bot in their lane.</p>',[
-      {label:'Continue with a bot',fn:continueWithBot},
-      {label:'New match',fn:() => { endSession(); matchStarted = false; openMatchSetup(); },secondary:true},
-    ]);
+  update() {
+    if (room.waiting) { audioMix?.silence(); accumulator = 0; }
+    lastFrame = performance.now(); lobby.refresh(); syncLeaveWarning();
+    if (room.playing && room.role === 'host' && !room.waiting && paused && !dialog.open) pause();
   },
 });
 const lobby = new TeamLobby(room,seat,() => matchStarted && !game.ended);
-let disconnected = false;
 let teamMarkup = '';
 const guestPlaying = () => room.playing && room.role === 'guest';
-window.addEventListener('pagehide',() => room.close());
+function warnBeforeLeaving(event: BeforeUnloadEvent) {
+  if (room.playing && !game.ended) { event.preventDefault(); event.returnValue = true; }
+}
+function syncLeaveWarning() {
+  if (room.playing && !game.ended) window.addEventListener('beforeunload',warnBeforeLeaving);
+  else window.removeEventListener('beforeunload',warnBeforeLeaving);
+}
+window.addEventListener('pagehide',() => room.suspend(paused,speed));
+window.addEventListener('pageshow',event => { if (event.persisted) room.wake(); });
 function order(command: Order, done: (result: Result) => void) { room.issue(command,done); }
-function endSession() { disconnected = false; lobby.reset(); closeDialog(); }
+function endSession() { lobby.reset(); syncLeaveWarning(); closeDialog(); }
 function continueWithBot() {
   if (game.defenders.length > 1) game.defenders[game.localPlayer === 0 ? 1 : 0].bot = true;
   endSession(); refreshTeam();
@@ -473,7 +475,6 @@ function startWave() {
 }
 
 function closeDialog() {
-  if (disconnected) { continueWithBot(); return; }
   if (dialog.open) dialog.close();
   paused = false;
   lastFrame = performance.now();
@@ -502,6 +503,7 @@ function showGuide() {
   const buildTip = hasUpgrades ? 'Select a finished tower to upgrade it for the next stage’s cost.' : openingNotes[game.race][0];
   showDialog('Classic Maul · '+game.faction.name,'Field guide',`
     <p>Defend the ship through 35 waves. Creeps follow the original ${game.lane.name} route through checkpoints and onward to the ship. Click the minimap to follow a leak downstream. Wind Riders introduce air attacks on wave five. Archimonde ends the run if he boards alive.</p>
+    <p>Ground creeps visit waypoint 1, then waypoint 2. The gold outlines mark the ground each creep must reach. Build your maze around them.</p>
     <p>Choose any of the ${game.faction.catalog.length} ${game.faction.shortName} towers in the bottom panel. Each blueprint shows its full placement price. ${buildTip}</p>
     <div class="guide-controls">
       <div><span>Focus tower list / build shortcuts</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>
@@ -546,6 +548,7 @@ function pause() {
 }
 function endTitle() { return game.phase === 'complete' ? 'The lane held' : 'Ship overrun'; }
 function showEnd() {
+  syncLeaveWarning(); room.saveTab(paused,speed);
   const win = game.phase === 'complete';
   showDialog(game.lane.name+' Lane · Classic Maul',endTitle(),`
     <p>${win?'Archimonde has fallen. The ship can sail.':game.bossBoarded?'Archimonde boarded the ship.':'The ship has lost its last life. A longer maze gives your towers more time to fire.'}</p>
@@ -554,15 +557,19 @@ function showEnd() {
     [{label:'Play again',fn:openMatchSetup},{label:'View battlefield',fn:closeDialog,secondary:true}]);
 }
 function beginTeam(team: Seat[], player = 0, seed = 51401) {
-  setup.close(); matchStarted = true; disconnected = false; remoteCombat.length = 0;
+  beginMatch(new Match(seed,team[player].race,team[player].position,team,player));
+}
+function beginMatch(next: Match, atSpeed = 1, wasPaused = false) {
+  setup.close(); matchStarted = true; remoteCombat.length = 0;
   el<HTMLDetailsElement>('team-hud').open = false;
   teamMarkup = '';
   audioMix?.silence();
   setForecast(false);
   setMapTools(false);
-  game = new Match(seed,team[player].race,team[player].position,team,player); selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = 0;
+  game = next; selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = game.noticeSerial;
   text('position-name',game.lane.name+' Lane');
-  lastEnd = false; endedAt = undefined; speed = 1; el('toast').hidden = true; board?.home(game.lane); closeDialog(); canvas.focus({preventScroll:true});
+  lastEnd = false; endedAt = undefined; speed = atSpeed; el('toast').hidden = true; board?.home(game.lane); closeDialog(); canvas.focus({preventScroll:true});
+  if (wasPaused) paused = true;
 }
 
 function previewSetupRace() {
@@ -607,6 +614,8 @@ function cancelMatchSetup() {
 }
 
 button('change-race',openMatchSetup);
+button('reconnect-bot',continueWithBot);
+button('reconnect-leave',() => { endSession(); matchStarted = false; openMatchSetup(); });
 button('setup-cancel',cancelMatchSetup);
 setup.addEventListener('cancel',e => { e.preventDefault(); cancelMatchSetup(); });
 setupForm.addEventListener('change',event => {
@@ -703,7 +712,7 @@ button('rotate-right',() => board?.rotate(1));
 button('tilt-up',() => board?.tilt(-1));
 button('tilt-down',() => board?.tilt(1));
 window.addEventListener('keydown',e => {
-  if (setup.open || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
+  if (room.waiting || setup.open || e.altKey || e.metaKey || e.ctrlKey || !board || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (dialog.open) { if (e.key.toLowerCase()==='p') closeDialog(); return; }
   const key = e.key.toLowerCase();
   if (e.target instanceof HTMLButtonElement && (key === 'enter' || key === ' ')) return;
@@ -771,7 +780,7 @@ async function launch() {
     await board.scene.whenReadyAsync();
     const minimap = new Minimap(el<HTMLCanvasElement>('minimap'), board);
     el('loading').hidden = true;
-    lobby.available();
+    await lobby.available();
     text('setup-note',preparationNote);
     redraw();
     lastFrame = performance.now();
@@ -783,7 +792,7 @@ async function launch() {
       const now = performance.now();
       combat.length = 0;
       if (remoteCombat.length) { combat.push(...remoteCombat); remoteCombat.length = 0; }
-      if (!guestPlaying() && !setup.open && !paused && !game.ended && !document.hidden) {
+      if (!guestPlaying() && !room.waiting && !setup.open && !paused && !game.ended && !document.hidden) {
         accumulator += Math.min((now-lastFrame)/1000,.25) * speed;
         const oldLives = game.lives;
         while (accumulator >= 1/HZ) { game.step(reportCombat); accumulator -= 1/HZ; }
@@ -807,6 +816,7 @@ async function launch() {
     });
     document.addEventListener('visibilitychange',() => {
       lastFrame = performance.now(); accumulator = 0;
+      if (document.hidden) room.saveTab(paused,speed);
       room.clock(paused || document.hidden,speed);
       if (document.hidden) audioMix?.silence();
       else if (sound && audioContext?.state==='suspended') void audioContext.resume().catch(() => {});

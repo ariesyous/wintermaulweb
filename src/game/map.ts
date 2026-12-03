@@ -58,12 +58,14 @@ export interface Lane {
   bounds: Bounds;
   center: Point;
   routes: Checkpoint[][];
+  waypoints: Checkpoint[];
   startingGold: number;
 }
 function makeLane(id: LaneId): Lane {
   const entry = data.lanes[id], area = bounds(entry.bounds);
+  const routes = entry.spawns.map(chain);
   return {id, name: id.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' '),
-    bounds: area, center: center(area), routes: entry.spawns.map(chain), startingGold: id === 'gray' ? 150 : 100};
+    bounds: area, center: center(area), routes, waypoints:routes[0].slice(1,3), startingGold: id === 'gray' ? 150 : 100};
 }
 export const lanes = Object.fromEntries(laneIds.map(id => [id, makeLane(id)])) as Record<LaneId, Lane>;
 const areas = Object.values(lanes);

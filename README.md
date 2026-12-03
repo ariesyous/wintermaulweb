@@ -10,7 +10,11 @@ A browser adaptation of the full Warcraft Maul Reimagined v4.3.2 map for solo pl
 2. Your friend opens the link, picks a different lane and race, and selects **Ready to play**. The host selects **Start co-op match**.
 3. Each defender has a builder and gold to spend in their own lane. Every occupied entrance sends creeps. Towers can catch leaks from upstream teammates, and all lanes share the ship’s 100 lives. A kill pays the defender whose entrance spawned the creep. The host controls pause, speed and the early wave start. Open **Team** on the battlefield to see a teammate’s gold and towers or jump to their builder.
 
-For a solo game with teammates, leave **Play mode** on **Solo**. Filling the map adds 12 bots in solo play or 11 in co-op. Choosing one to three bots gives priority to downstream lanes, starting with Gray when available. Each bot spends its own income. If a friend disconnects, **Continue with a bot** lets you finish the current match.
+For a solo game with teammates, leave **Play mode** on **Solo**. Filling the map adds 12 bots in solo play or 11 in co-op. Choosing one to three bots gives priority to downstream lanes, starting with Gray when available. Each bot spends its own income.
+
+During a co-op match, refreshing or closing the tab requests the browser’s leave-page confirmation. When a teammate disconnects, the match pauses and holds their lane. A guest who refreshes reconnects automatically with a normal room invite. If they closed the tab, they can reopen the original link. For a direct connection, the host shares the fresh invite shown in the disconnect dialog and pastes the guest’s new reply. Both players resume the same defense, including towers, gold, builder positions and wave progress. The host can also refresh in the same tab when browser session storage is available. Choosing **Continue with a bot** closes the co-op room.
+
+Ground creeps visit the numbered waypoints **1** and **2** in order. Their gold outlines show the exact checkpoint areas for maze building. The numbers stay visible when you hide the route arrows.
 
 The invite link uses PeerJS Cloud for signalling and an ordered WebRTC data channel for play. Keep the host’s game tab open and visible. If the room service is unavailable, the host can select **Use direct invite**, send the generated link, and paste the friend’s **Reply code** into **Friend’s reply**. Both methods need a working WebRTC network path. [PeerJS connectivity](https://peerjs.com/client/getting-started)
 

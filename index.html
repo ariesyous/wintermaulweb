@@ -58,6 +58,8 @@
       <details id="team-hud" hidden><summary><i class="ph ph-users-three"></i> <span id="team-count">Team</span></summary><div id="team-members"></div></details>
       <div class="map-pin" id="entry-pin" hidden><i class="ph ph-sign-in"></i> Creep entry</div>
       <div class="map-pin ship-pin" id="ship-pin" hidden><i class="ph ph-anchor-simple"></i> Ship</div>
+      <span class="waypoint-pin" id="waypoint-1" role="img" aria-label="Creep waypoint 1" hidden>1</span>
+      <span class="waypoint-pin" id="waypoint-2" role="img" aria-label="Creep waypoint 2" hidden>2</span>
       <div id="boss-panel" hidden><strong>Archimonde</strong><span id="boss-hp"></span><progress id="boss-health" aria-label="Archimonde health"></progress></div>
       <div id="field-hint" class="field-hint" hidden></div>
       <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -183,6 +185,17 @@
         </div>
       </footer>
     </form>
+  </dialog>
+  <dialog id="reconnect-dialog" aria-labelledby="reconnect-title" aria-describedby="reconnect-info">
+    <div class="dialog-inner">
+      <h2 id="reconnect-title" tabindex="-1" autofocus>Teammate disconnected</h2>
+      <p id="reconnect-info"></p>
+      <div id="reconnect-fields"></div>
+      <div class="reconnect-actions">
+        <button type="button" class="secondary" id="reconnect-bot">Continue with a bot</button>
+        <button type="button" class="secondary" id="reconnect-leave">Leave match</button>
+      </div>
+    </div>
   </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>

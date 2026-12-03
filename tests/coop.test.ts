@@ -4,10 +4,29 @@ import { lanes, laneIds } from '../src/game/map';
 import { isOrder, applyOrder } from '../src/game/orders';
 import { Match, HZ } from '../src/game/simulation';
 import { makeTeam, type Seat } from '../src/game/team';
+import { newDefense, replayDefense, type PlayedOrder } from '../src/net/replay';
 
 const humans: Seat[] = [
   {position:'red',race:'human',bot:false}, {position:'blue',race:'orc',bot:false},
 ];
+test('a returning Critters defender recovers same-tick orders, builder movement and mid-wave combat',async () => {
+  const start = {host:humans[0],guest:{position:'gray',race:'critters',bot:false},bots:1,seed:239} as const;
+  const game = newDefense(start,0);
+  const orders: PlayedOrder[] = [
+    {tick:0,player:1,order:{action:'build',at:{x:4,z:0},tower:'critter-stag'}},
+    {tick:0,player:0,order:{action:'build',at:{x:-44,z:131},tower:'arrow'}},
+    {tick:390,player:1,order:{action:'move',at:{x:-8,z:3}}},
+    {tick:690,player:0,order:{action:'wave'}},
+  ];
+  for (const entry of orders) {
+    while (game.tick < entry.tick) game.step();
+    assert.ok(applyOrder(game,entry.player,entry.order).ok);
+  }
+  while (game.tick < 775) game.step();
+  const guest = await replayDefense(start,orders,game.tick,1,() => true);
+  assert.ok(guest); assert.equal(guest.race,'critters'); assert.ok(guest.builder.x < -7);
+  for (const key of ['tick','defenders','towers','creeps','shots','lives','phase'] as const) assert.deepEqual(guest[key],game[key],key);
+});
 test('fill reserves human picks and activates all 25 entrances with either one or two players', () => {
   for (const people of [humans.slice(1),humans]) {
     const team = makeTeam(people,'fill');

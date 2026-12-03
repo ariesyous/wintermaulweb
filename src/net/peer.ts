@@ -69,13 +69,13 @@ export class PeerLink {
     const {Peer} = await import('peerjs');
     if (this.closed) return;
     this.timeout('The room service could not connect. Retry or use a direct invite.');
-    const id = (role === 'host' ? 'wm432-' : 'defender-')+identifier();
+    const id = role === 'host' ? target ?? 'wm432-'+identifier() : 'defender-'+identifier();
     const peer = this.broker = new Peer(id);
     const listen = (conn: DataConnection) => {
       if (this.closed || this.connection) { conn.close(); return; }
       this.connection = conn;
       this.timeout('The peer connection timed out. Try a direct invite.');
-      conn.on('open',() => this.opened());
+      conn.on('open',() => { if (!this.closed) { this.watchState(conn.peerConnection); this.opened(); } });
       conn.on('data',data => this.incoming(data));
       conn.on('close',() => this.fail('Your teammate disconnected.'));
       conn.on('error',() => this.fail('The connection to your teammate was interrupted.'));
@@ -98,13 +98,20 @@ export class PeerLink {
     peer.on('disconnected',() => { if (!this.online) this.fail('The room service disconnected. Try a direct invite.'); });
   }
 
+  private watchState(pc: RTCPeerConnection) {
+    const changed = () => {
+      if (this.closed) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.fail('The connection to your teammate was lost.');
+      else if (pc.connectionState === 'disconnected') this.timeout('Your teammate lost their network connection.',5000);
+      else if (pc.connectionState === 'connected' && this.online) clearTimeout(this.timer);
+    };
+    pc.addEventListener('connectionstatechange',changed);
+  }
   async direct(role: Role, offer?: string) {
     const { util } = await import('peerjs');
     if (this.closed) return;
     const pc = this.rtc = new RTCPeerConnection(util.defaultConfig);
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.fail('The direct connection was lost.');
-    };
+    this.watchState(pc);
     const listen = (channel: RTCDataChannel) => {
       if (this.channel || channel.label !== 'wintermaul-1') { channel.close(); return; }
       this.channel = channel;
@@ -130,7 +137,10 @@ export class PeerLink {
     const description = pc.localDescription?.sdp;
     if (!description?.includes('a=candidate:')) throw Error('No network route was found. Retry the connection.');
     if (role === 'host') this.events.invite(invitation('offer',encode(description)));
-    else this.events.reply('WM1.'+encode(description));
+    else {
+      this.events.reply('WM1.'+encode(description));
+      this.timeout('The direct invite did not connect. Ask the host for a fresh invite.',90000);
+    }
   }
   async accept(reply: string) {
     if (!this.rtc || this.rtc.signalingState !== 'have-local-offer' || !reply.trim().startsWith('WM1.'))

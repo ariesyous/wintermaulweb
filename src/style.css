@@ -113,6 +113,16 @@ nav button:hover, .map-tools button:hover, .small-icon:hover, .menu-toggle:hover
 .map-pin i { color: var(--gold); }
 .map-pin::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 6px; background: #e2dfcbb0; }
 .ship-pin i { color: #bcdee6; }
+.waypoint-pin {
+  position: absolute; z-index: 1; pointer-events: none; transform: translate(4px, calc(-100% - 8px));
+  display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid #ffe397; border-radius: 50%;
+  background: #202a34; color: #fff5cf; box-shadow: 0 0 0 2px #182028, 0 2px 5px #18202899;
+  font-size: 15px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.waypoint-pin::after {
+  content: ''; position: absolute; left: 1px; bottom: -12px; width: 2px; height: 12px;
+  background: #ffe397; box-shadow: 0 0 0 1px #182028; transform: rotate(38deg); transform-origin: top;
+}
 #selection-box { position: absolute; z-index: 3; pointer-events: none; border: 1px solid #9df3c9; background: #59c89a26; }
 .field-hint, .toast { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; text-align: center; width: max-content; max-width: 94%; padding: 5px 10px; border-radius: 2px; }
 .field-hint { bottom: 9px; font-size: 12px; color: #e4e7df; }
@@ -245,14 +255,15 @@ dialog { width: min(430px, calc(100% - 24px)); max-height: 88dvh; padding: 0; co
 dialog::backdrop { background: #0b151da3; backdrop-filter: blur(3px); }
 .dialog-inner { padding: 24px; position: relative; }
 .dialog-close { position: absolute; right: 10px; top: 10px; }
-#dialog-title { color: #f0e2c4; font: 600 26px/1.2 var(--title); margin: 5px 24px 14px 0; }
+#dialog-title, #reconnect-title { color: #f0e2c4; font: 600 26px/1.2 var(--title); margin: 5px 24px 14px 0; }
 #dialog-content { font-size: 15px; color: #c6d3d6; line-height: 1.45; }
 #dialog-content p + p { margin-top: 10px; }
 .guide-controls, .dialog-stats { margin-top: 14px; border-top: 1px solid #52616a; padding-top: 10px; display: grid; gap: 6px; }
 .guide-controls div, .dialog-stats div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .guide-controls span, .dialog-stats span { font-size: 13px; }
 .dialog-unit { width: 78px; height: 78px; float: right; object-fit: contain; margin: 0 0 7px 10px; }
-#dialog-actions { display: flex; gap: 8px; margin-top: 19px; }
+#dialog-actions, .reconnect-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 19px; }
+#reconnect-info { line-height: 1.45; }
 .primary, .secondary { padding: 8px 14px; }
 .roster { margin-top: 13px; border-top: 1px solid #52616a; padding-top: 10px; }
 .roster summary { cursor: pointer; color: var(--gold); }

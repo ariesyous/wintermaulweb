@@ -4,7 +4,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { Scene } from '@babylonjs/core/scene';
 import { laneIds, laneColors, lanes, mapBounds, mapOrigin, mapSize, shipPosition, terrain, worldPoint } from '../game/map';
-import { courtInlay, entranceBeacons, lighthouse, ridgeRuins } from './landmarks';
+import { courtInlay, entranceBeacons, lighthouse, ridgeRuins, waypointFrame } from './landmarks';
 import { cone, contactShadow, PaintedMesh, relief, TURN, unitNormal, UP, type Point } from './paintedMesh';
 import { clamp, mixColor, PaintRandom, ridgeScenery, smooth, snowCover, waterColor, waterLevelAt } from './landscape';
 
@@ -318,7 +318,7 @@ function mapScenery(stone: PaintedMesh, glow: PaintedMesh, shadows: PaintedMesh,
     const tint = parseInt(laneColors[id].slice(1),16);
     courtInlay(stone,lane,tint);
     entranceBeacons(stone,glow,shadows,lane,tint);
-    for (const node of lane.routes[0].slice(1,3)) rune(stone,node.center.x,node.center.z,1.65,TURN/8,mixColor(0x67777d,tint,.55));
+    for (const node of lane.waypoints) waypointFrame(glow,node.bounds);
   }
 }
 

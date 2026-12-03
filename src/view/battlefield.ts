@@ -380,7 +380,8 @@ export class Battlefield {
     const rect = this.canvas.getBoundingClientRect();
     const x = clientX-rect.left, y = clientY-rect.top;
     const ground = this.scene.pick(x,y,mesh => mesh.metadata?.mapTerrain === true)?.pickedPoint;
-    return ground ?? this.groundAt(x,y);
+    // Send map coordinates over the wire. Babylon's Vector3 serializes its private fields.
+    return ground ? {x:ground.x,z:ground.z} : this.groundAt(x,y);
   }
   private groundAt(x: number, y: number): Point | null {
     const ray = this.scene.createPickingRay(x, y, null, this.camera);
@@ -794,6 +795,7 @@ export class Battlefield {
     if (shown && airRadius) { this.airRange.position.copyFrom(vec(shown.p,.015)); this.airRange.scaling.set(airRadius,1,airRadius); }
     this.scene.render();
     this.pin('entry-pin',vec(game.lane.routes[0][0].center,1.7));
+    game.lane.waypoints.forEach((node,i) => this.pin('waypoint-'+(i+1),vec(node.center,.08)));
     this.pin('ship-pin',this.ship.position.add(new Vector3(0,4,0)));
   }
 }

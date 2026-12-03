@@ -1,6 +1,19 @@
-import type { Lane } from '../game/map';
+import type { Bounds, Lane } from '../game/map';
 import { harborLight, mixColor, ruinedArches } from './landscape';
 import { cone, contactShadow, PaintedMesh, relief, TURN, type Point } from './paintedMesh';
+
+/** The bright stroke straddles the exact checkpoint rectangle. Its dark edges read on snow and slate. */
+export function waypointFrame(ink: PaintedMesh, b: Bounds) {
+  const corners = (offset: number): Point[] => [
+    [b.minX-offset,b.minZ-offset], [b.maxX+offset,b.minZ-offset],
+    [b.maxX+offset,b.maxZ+offset], [b.minX-offset,b.maxZ+offset],
+  ].map(([x,z]) => [x,relief(x,z)+.072,z]);
+  const rings = [-.12,-.055,.055,.15].map(corners);
+  for (let band=0; band<3; band++) for (let i=0; i<4; i++) {
+    const j = (i+1)%4;
+    ink.quad(rings[band][i],rings[band][j],rings[band+1][j],rings[band+1][i],band === 1 ? 0xffdc82 : 0x293039);
+  }
+}
 
 export function courtInlay(mesh: PaintedMesh, lane: Lane, tint: number) {
   const {center, bounds} = lane;
