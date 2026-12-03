@@ -503,7 +503,7 @@ function showGuide() {
   const buildTip = hasUpgrades ? 'Select a finished tower to upgrade it for the next stage’s cost.' : openingNotes[game.race][0];
   showDialog('Classic Maul · '+game.faction.name,'Field guide',`
     <p>Defend the ship through 35 waves. Creeps follow the original ${game.lane.name} route through checkpoints and onward to the ship. Click the minimap to follow a leak downstream. Wind Riders introduce air attacks on wave five. Archimonde ends the run if he boards alive.</p>
-    <p>Ground creeps visit waypoint 1, then waypoint 2. The gold outlines mark the ground each creep must reach. Build your maze around them.</p>
+    <p>Ground creeps must reach both gold squares in order. Build your maze around these checkpoints.</p>
     <p>Choose any of the ${game.faction.catalog.length} ${game.faction.shortName} towers in the bottom panel. Each blueprint shows its full placement price. ${buildTip}</p>
     <div class="guide-controls">
       <div><span>Focus tower list / build shortcuts</span><kbd>B / 1–4</kbd></div><div><span>Place repeatedly</span><kbd>Shift + click</kbd></div>

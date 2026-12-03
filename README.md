@@ -14,7 +14,7 @@ For a solo game with teammates, leave **Play mode** on **Solo**. Filling the map
 
 During a co-op match, refreshing or closing the tab requests the browser’s leave-page confirmation. When a teammate disconnects, the match pauses and holds their lane. A guest who refreshes reconnects automatically with a normal room invite. If they closed the tab, they can reopen the original link. For a direct connection, the host shares the fresh invite shown in the disconnect dialog and pastes the guest’s new reply. Both players resume the same defense, including towers, gold, builder positions and wave progress. The host can also refresh in the same tab when browser session storage is available. Choosing **Continue with a bot** closes the co-op room.
 
-Ground creeps visit the numbered waypoints **1** and **2** in order. Their gold outlines show the exact checkpoint areas for maze building. The numbers stay visible when you hide the route arrows.
+The two gold squares on each lane mark the checkpoints ground creeps must reach in order. Use their outlines to plan your maze, even with the route arrows hidden.
 
 The invite link uses PeerJS Cloud for signalling and an ordered WebRTC data channel for play. Keep the host’s game tab open and visible. If the room service is unavailable, the host can select **Use direct invite**, send the generated link, and paste the friend’s **Reply code** into **Friend’s reply**. Both methods need a working WebRTC network path. [PeerJS connectivity](https://peerjs.com/client/getting-started)
 
@@ -50,7 +50,7 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
 | Cancel placement | **Escape** or right-click |
 | Pan and zoom | Click or drag the lower-left minimap, or middle-drag or touch-drag the battlefield. Scroll to zoom. **View full map** fits the battlefield. With the minimap focused, arrow keys pan and **Home** returns to your lane |
-| Rotate or tilt the camera | Matches open at the original angled perspective. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the starting angle |
+| Rotate or tilt the camera | Matches open facing north, with Red at the top and Gray by the ship at the bottom of the map. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the north-up view |
 | Show the build grid or creep route | **G** or **R** |
 | Start a wave early | **Start wave** or **Space** during preparation |
 | Hear tower attacks, impacts, and enemy deaths | Click the **speaker** in the top bar. Click again to mute. |

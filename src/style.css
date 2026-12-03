@@ -113,16 +113,6 @@ nav button:hover, .map-tools button:hover, .small-icon:hover, .menu-toggle:hover
 .map-pin i { color: var(--gold); }
 .map-pin::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 6px; background: #e2dfcbb0; }
 .ship-pin i { color: #bcdee6; }
-.waypoint-pin {
-  position: absolute; z-index: 1; pointer-events: none; transform: translate(4px, calc(-100% - 8px));
-  display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid #ffe397; border-radius: 50%;
-  background: #202a34; color: #fff5cf; box-shadow: 0 0 0 2px #182028, 0 2px 5px #18202899;
-  font-size: 15px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
-}
-.waypoint-pin::after {
-  content: ''; position: absolute; left: 1px; bottom: -12px; width: 2px; height: 12px;
-  background: #ffe397; box-shadow: 0 0 0 1px #182028; transform: rotate(38deg); transform-origin: top;
-}
 #selection-box { position: absolute; z-index: 3; pointer-events: none; border: 1px solid #9df3c9; background: #59c89a26; }
 .field-hint, .toast { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; text-align: center; width: max-content; max-width: 94%; padding: 5px 10px; border-radius: 2px; }
 .field-hint { bottom: 9px; font-size: 12px; color: #e4e7df; }

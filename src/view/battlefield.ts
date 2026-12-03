@@ -43,6 +43,7 @@ interface Corpse { root: TransformNode; meshes: ReturnType<TransformNode['getChi
 const turnsToFire = (kind: TowerKind) => kind==='cannon' || kind==='siege-engine' || kind==='knight' || (!isHumanTower(kind) && !!TOWERS[kind].attack);
 const color = (hex: string) => Color3.FromHexString(hex);
 const vec = (p: Point, y = 0) => new Vector3(p.x, terrainHeight(p)+y, p.z);
+const laneInclination = Math.PI/4;
 
 function paint(scene: Scene, name: string, hex: string, alpha = 1): StandardMaterial {
   const m = new StandardMaterial(name, scene);
@@ -146,9 +147,8 @@ export class Battlefield {
   private orderTime = 0;
   private readonly selectionRings = new Map<number, Mesh>();
   private readonly focus = new Vector3(0, 0, -2.5);
-  private useClassicAngle = true;
   private bearing = 0;
-  private inclination = 0;
+  private inclination = laneInclination;
   private homeLane = lanes.red;
   private readonly direction = new Vector3(0,80,0);
   private readonly routePaint: StandardMaterial;
@@ -288,15 +288,12 @@ export class Battlefield {
     const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
     if (!aspect) return;
     const portrait = aspect < 1;
-    // The original lane camera looked back at its center from (51,57,-25),
-    // swinging toward the long axis of the map on a portrait screen.
-    const x = portrait ? 8 : 51, z = portrait ? 56 : 25;
-    const bearing = Math.atan2(-x,z), inclination = Math.atan2(Math.hypot(x,z),57);
-    if (this.useClassicAngle) { this.bearing = bearing; this.inclination = inclination; }
-    const b = this.homeLane.bounds, width = b.maxX-b.minX, depth = b.maxZ-b.minZ;
-    const across = Math.cos(bearing)*width - Math.sin(bearing)*depth;
-    const up = (Math.cos(bearing)*depth - Math.sin(bearing)*width)*Math.cos(inclination);
-    const vertical = Math.max(portrait ? 44 : 29, up+2, Math.max(portrait ? 28 : 57,across+2)/aspect) / this.scale;
+    const b = this.homeLane.bounds;
+    // Include the entrances outside the build court and the ship below Gray.
+    const margin = 8;
+    const width = b.maxX-b.minX + 2*margin;
+    const height = (b.maxZ-b.minZ)*Math.cos(laneInclination) + 2*margin;
+    const vertical = Math.max(portrait ? 44 : 29,height,Math.max(portrait ? 28 : 57,width)/aspect) / this.scale;
     this.camera.orthoTop = vertical / 2;
     this.camera.orthoBottom = -vertical / 2;
     this.camera.orthoRight = vertical * aspect / 2;
@@ -342,17 +339,14 @@ export class Battlefield {
 
   zoom(factor: number) { this.scale = Math.max(.1, Math.min(2.15,this.scale * factor)); this.resize(); }
   rotate(steps: number) {
-    this.useClassicAngle = false;
     this.bearing = (this.bearing + steps*Math.PI/12) % (2*Math.PI);
     this.updateCamera();
   }
   tilt(steps: number) {
-    this.useClassicAngle = false;
     this.inclination = Math.max(0,Math.min(Math.PI/3,this.inclination + steps*Math.PI/12));
     this.updateCamera();
   }
   fitMap() {
-    this.useClassicAngle = false;
     this.bearing = this.inclination = 0;
     this.scale *= 2*Math.min(this.camera.orthoRight!,this.camera.orthoTop!)/(mapSize+6);
     this.focus.set(mapBounds.minX+mapSize/2,0,mapBounds.minZ+mapSize/2);
@@ -365,7 +359,8 @@ export class Battlefield {
   }
   home(lane: Lane = this.previousGame?.lane ?? lanes.red) {
     this.homeLane = lane;
-    this.useClassicAngle = true;
+    this.bearing = 0; // Map north (+z) points up, with east (+x) to the right.
+    this.inclination = laneInclination;
     this.focus.set(lane.center.x,0,lane.center.z - (lane.id === 'gray' ? 2.5 : 0));
     this.scale = 1;
     this.resize();
@@ -795,7 +790,6 @@ export class Battlefield {
     if (shown && airRadius) { this.airRange.position.copyFrom(vec(shown.p,.015)); this.airRange.scaling.set(airRadius,1,airRadius); }
     this.scene.render();
     this.pin('entry-pin',vec(game.lane.routes[0][0].center,1.7));
-    game.lane.waypoints.forEach((node,i) => this.pin('waypoint-'+(i+1),vec(node.center,.08)));
     this.pin('ship-pin',this.ship.position.add(new Vector3(0,4,0)));
   }
 }

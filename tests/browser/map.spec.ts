@@ -3,20 +3,48 @@ import { startMatch } from './start-match';
 import { projectGray } from './gray-camera';
 import { lanes } from '../../src/game/map';
 
-test('Gray’s numbered waypoints stay on their checkpoint cells with the route hidden on desktop and phone',async ({page}) => {
+test('Gray shows both ground squares without floating numbers on desktop and phone',async ({page}) => {
   await startMatch(page);
   await page.keyboard.press('r');
+  await expect(page.locator('#route-button')).toHaveAttribute('aria-pressed','false');
   const field = page.locator('#battle-canvas');
   for (const viewport of [{width:1200,height:780},{width:390,height:740}]) {
     await page.setViewportSize(viewport);
+    await expect(page.getByRole('region',{name:'Battlefield'}).getByText(/^[12]$/)).toHaveCount(0);
     const box = (await field.boundingBox())!;
-    for (const [i,node] of lanes.gray.waypoints.entries()) {
-      const pin = page.getByRole('img',{name:'Creep waypoint '+(i+1),exact:true});
-      const point = projectGray(box,node.center,.08);
-      await expect(pin).toBeVisible(); await expect(pin).toHaveText(String(i+1));
-      await expect.poll(() => pin.evaluate(p=>parseFloat(p.style.left))).toBeCloseTo(point.x,0);
-      await expect.poll(() => pin.evaluate(p=>parseFloat(p.style.top))).toBeCloseTo(point.y,0);
-      await expect(pin).toHaveCSS('pointer-events','none');
+    const edges = lanes.gray.waypoints.flatMap(({bounds,center}) =>
+      [bounds.minX,bounds.maxX].map(x => projectGray(box,{x,z:center.z},.072)));
+    // Sample opposite edges of each checkpoint directly from a rendered frame.
+    await expect.poll(() => field.evaluate(async (canvas: HTMLCanvasElement, points) => {
+      await new Promise(requestAnimationFrame);
+      const ctx = new OffscreenCanvas(canvas.clientWidth,canvas.clientHeight).getContext('2d')!;
+      ctx.drawImage(canvas,0,0,canvas.clientWidth,canvas.clientHeight);
+      return points.every(({x,y}) => {
+        const pixels = ctx.getImageData(Math.round(x)-2,Math.round(y)-2,5,5).data;
+        return pixels.some((red,i) => i%4 === 0 && red > 190 && pixels[i+1] > 145 && red-pixels[i+2] > 65);
+      });
+    },edges)).toBe(true);
+  }
+});
+
+test('Red enters from the right and Teal from the left in the starting view',async ({page}) => {
+  for (const lane of ['red','teal'] as const) {
+    await startMatch(page,'human',lane);
+    const entry = page.locator('#entry-pin');
+    const field = page.locator('#battle-canvas');
+    for (const size of [{width:390,height:740},{width:1200,height:780}]) {
+      await page.setViewportSize(size);
+      const box = (await field.boundingBox())!;
+      await expect(entry).toBeVisible();
+      const horizontal = () => entry.evaluate(el => parseFloat(el.style.left));
+      if (lane === 'red') await expect.poll(horizontal).toBeGreaterThan(box.width*.65);
+      else await expect.poll(horizontal).toBeLessThan(box.width*.35);
+    }
+    if (lane === 'red') {
+      await page.getByRole('button',{name:'View full map'}).click();
+      const height = (await field.boundingBox())!.height;
+      await expect.poll(() => entry.evaluate(el => parseFloat(el.style.top))).toBeLessThan(height*.25);
+      await expect.poll(() => page.locator('#ship-pin').evaluate(el => parseFloat(el.style.top))).toBeGreaterThan(height*.75);
     }
   }
 });
@@ -35,6 +63,8 @@ test('choose a position on the original map and play both entrances', async ({pa
   await intro.getByRole('button',{name:'Start match'}).click();
   await expect(page.locator('#position-name')).toHaveText('Blue Lane');
   await expect(page.locator('#gold')).toHaveText('100');
+  const field = (await page.locator('#battle-canvas').boundingBox())!;
+  await expect.poll(() => page.locator('#entry-pin').evaluate(el => parseFloat(el.style.top))).toBeLessThan(field.height*.25);
   await page.keyboard.press('1');
   await page.keyboard.press('Enter');
   await expect(page.locator('#gold')).toHaveText('95');
@@ -45,7 +75,7 @@ test('choose a position on the original map and play both entrances', async ({pa
   await expect(page.locator('#phase-clock')).toHaveText('20 left');
 });
 
-test('the classic angled camera rotates, tilts and zooms, then restores the home view and ground picking', async ({page}) => {
+test('the north-up camera rotates, tilts and zooms, then restores the home view and ground picking', async ({page}) => {
   await startMatch(page);
   const field=page.locator('#battle-canvas'), entry=page.locator('#entry-pin');
   const box=(await field.boundingBox())!;
@@ -54,7 +84,8 @@ test('the classic angled camera rotates, tilts and zooms, then restores the home
   await expect(entry).toBeVisible();
   const expected = projectGray(box,lanes.gray.routes[0][0].center,1.7);
   const homeX=expected.x, homeY=expected.y;
-  expect(homeX).toBeGreaterThan(box.width/2+100);
+  expect(homeX).toBeCloseTo(box.width/2,0);
+  expect(homeY).toBeLessThan(box.height/4);
   await expect.poll(sx).toBeCloseTo(homeX,0);
   await expect.poll(sy).toBeCloseTo(homeY,0);
   await field.hover();
