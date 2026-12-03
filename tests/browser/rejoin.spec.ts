@@ -124,6 +124,7 @@ for (const direct of [false,true]) test((direct ? 'direct invite' : 'room invite
       await expect(host.locator('#reconnect-dialog')).toBeHidden({timeout:45000});
       await expect(guest.locator('#position-name')).toHaveText('Gray Lane');
       await expect(guest.locator('#builder-name')).toHaveText('Animal Caller');
+      await guest.locator('#team-hud summary').click();
       await expect(guest.locator('#team-members [data-player="1"]')).toHaveAttribute('data-towers','1');
       await expect.poll(()=>localBuilderX(guest)).toBeGreaterThan(135);
     }
