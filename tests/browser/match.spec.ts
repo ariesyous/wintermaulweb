@@ -43,9 +43,13 @@ test('inspect, build, upgrade, sell, lose two undefended waves, and restart', as
   await expect(page.locator('#gold')).toHaveText('145');
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:8000});
   await page.locator('#card-arrow').click();
-  await page.getByRole('button',{name:'Upgrade · 5 gold'}).click();
   await expect(page.locator('#gold')).toHaveText('140');
-  await page.getByRole('button',{name:'Sell · 10'}).click();
+  await page.getByRole('button',{name:'Lightning Tower, 10 gold upgrade',exact:true}).click();
+  await expect(page.locator('#gold')).toHaveText('130');
+  await expect(page.locator('#detail-title')).toHaveText('Lightning Tower');
+  await expect(page.locator('#detail-label')).toHaveText('Selected tower');
+  await expect(page.locator('#gold')).toHaveText('130');
+  await page.getByRole('button',{name:'Sell · 20'}).click();
   await expect(page.locator('#gold')).toHaveText('150');
   await field.click({button:'right'});
   await expect(page.getByRole('status')).not.toHaveText('Builder moving.');
@@ -112,11 +116,12 @@ test('double-click selects every visible matching tower and keeps group spending
   const p = await towerPosition(page,-3,0,2.15);
   await page.mouse.dblclick(p.x,p.y);
   await expect(page.locator('#selected-group strong')).toHaveText('18 towers selected');
-  await page.locator('#card-arrow').click();
   await expect(page.locator('#upgrade-all')).toHaveText('Upgrade all 18 to Arrow Tower · 90 gold');
   await expect(page.locator('#upgrade-all')).toBeDisabled();
+  await page.locator('#card-arrow').click({modifiers:['Shift']});
+  await expect(page.locator('#toast')).toHaveText('You need more gold for this upgrade.');
   // Read the price in the same click so a wave bounty cannot change the balance between assertions.
-  const spent = await page.locator('#build-action').evaluate(button => {
+  const spent = await page.locator('#card-arrow').evaluate(button => {
     const gold = document.getElementById('gold')!;
     const before = Number(gold.textContent);
     (button as HTMLButtonElement).click();

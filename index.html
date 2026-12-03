@@ -29,7 +29,14 @@
         <nav aria-label="Match controls">
           <button id="guide-button" aria-label="Field guide" title="Field guide"><i class="ph ph-book-open-text"></i><span>Field guide</span></button>
           <button id="pause-button" aria-label="Pause match" title="Pause match (P)"><i class="ph ph-pause"></i><span>Pause</span></button>
-          <button id="sound-button" title="Enable sound" aria-label="Enable sound" aria-pressed="false"><i class="ph ph-speaker-slash"></i></button>
+          <div id="audio-controls">
+            <button id="sound-button" type="button" title="Mute sound" aria-label="Mute sound" aria-pressed="true"><i class="ph ph-speaker-high" aria-hidden="true"></i></button>
+            <button id="audio-toggle" type="button" title="Audio controls" aria-label="Audio" aria-controls="audio-panel" aria-expanded="false"><span>Audio</span><i class="ph ph-caret-down" aria-hidden="true"></i></button>
+            <div id="audio-panel" role="group" aria-label="Audio controls" hidden>
+              <label for="game-volume">Game volume</label><output id="volume-value" for="game-volume" aria-hidden="true">70%</output>
+              <input id="game-volume" type="range" min="0" max="100" step="1" value="70" aria-valuetext="70%">
+            </div>
+          </div>
         </nav>
       </div>
       <div class="phase-tag">

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function buildFirst(page: Page) {
+async function buildTower(page: Page, slot: string) {
   await page.locator('#battle-canvas').focus();
-  await page.keyboard.press('1');
+  await page.keyboard.press(slot);
   await page.keyboard.press('Enter');
 }
 
@@ -49,9 +49,9 @@ for (const fill of [false,true]) test(fill ? 'two friends fill all 13 lanes over
     await expect(guest.locator('#position-name')).toHaveText('Blue Lane');
     await expect(guest.locator('#builder-name')).toHaveText('Orc Peon');
     await expect(guest.locator('#start-wave')).toBeDisabled();
-    await buildFirst(host); await buildFirst(guest);
+    await buildTower(host,'1'); await buildTower(guest,fill ? '2' : '1');
     await expect(host.locator('#gold')).toHaveText('145');
-    await expect(guest.locator('#gold')).toHaveText('92');
+    await expect(guest.locator('#gold')).toHaveText(fill ? '50' : '92');
     for (const page of [host,guest]) {
       await page.locator('#team-hud summary').click();
       await expect(page.locator('#team-members button')).toHaveCount(fill ? 13 : 4);
@@ -65,6 +65,9 @@ for (const fill of [false,true]) test(fill ? 'two friends fill all 13 lanes over
       await expect(page.locator('#team-members [data-player="3"]')).toHaveAttribute('data-towers',/^[1-9]/);
     }
     if (fill) {
+      await guest.getByRole('button',{name:'Berserker, 50 gold upgrade',exact:true}).click();
+      await expect(guest.locator('#gold')).toHaveText('0');
+      await expect(host.locator('#team-members [data-player="1"]')).toContainText('Blue · 0 gold · 1 tower');
       await host.getByRole('button',{name:'Inspect wave 1, Wisp'}).click();
       await expect(host.getByRole('dialog')).toContainText('Wave size250');
       await host.getByRole('button',{name:'Return to match'}).click();

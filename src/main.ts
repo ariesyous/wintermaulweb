@@ -1,5 +1,5 @@
 import './style.css';
-import { CombatAudio } from './audio/combatAudio';
+import { AudioControls } from './view/audioControls';
 import { Match, HZ, blueprintCost, type CombatEvent, type TowerKind } from './game/simulation';
 import { CLASSIC, WAVES } from './game/reference';
 import { RACES, TOWERS, buildPath, type RaceId } from './game/towers';
@@ -105,10 +105,7 @@ let cursor: Point | null = null;
 let matchStarted = false;
 let paused = false;
 let speed = 1;
-let sound = false;
-let audioContext: AudioContext | undefined;
-let audioMix: CombatAudio | undefined;
-let soundRevision = 0;
+const audio = new AudioControls(message => toast(message,true));
 let detailKey = '', hudKey = '', previewKey = '';
 let renderedCatalog = '';
 let lastNotice = 0, lastEnd = false, toastEnd = 0, lastFrame = 0, accumulator = 0, nextUi = 0;
@@ -155,7 +152,7 @@ const room = new TeamRoom({
   begin: beginMatch,
   step: () => game.step(e => { if (!document.hidden && remoteCombat.length < 400) remoteCombat.push(e); }),
   update() {
-    if (room.waiting) { audioMix?.silence(); accumulator = 0; }
+    if (room.waiting) { audio.silence(); accumulator = 0; }
     lastFrame = performance.now(); lobby.refresh(); syncLeaveWarning();
     if (room.playing && room.role === 'host' && !room.waiting && paused && !dialog.open) pause();
   },
@@ -199,15 +196,7 @@ el('team-members').addEventListener('click',e => {
 });
 
 function chime(type: 'build' | 'start' | 'leak' | 'click') {
-  if (sound && audioContext?.state==='running') audioMix?.chime(type);
-}
-
-function showSoundState() {
-  const b = el('sound-button');
-  b.setAttribute('aria-pressed',String(sound));
-  b.setAttribute('aria-label',sound?'Mute sound':'Enable sound');
-  b.title = sound?'Mute sound':'Enable sound';
-  b.innerHTML = icon(sound?'speaker-high':'speaker-slash');
+  audio.playback?.chime(type);
 }
 
 function toast(message: string, error = false) {
@@ -241,10 +230,7 @@ function arm(kind: TowerKind) {
 }
 
 function choose(kind: TowerKind) {
-  if (selection.members(game.towers).some(t => game.canUpgrade(t,kind))) {
-    chosen = kind; armed = null; redraw(); return;
-  }
-  arm(kind);
+  if (!upgrade(kind)) arm(kind);
 }
 
 function place(p: Point, repeat: boolean) {
@@ -282,19 +268,20 @@ function commandCard() {
   return [...new Set(members.filter(t => t.work === 'ready').flatMap(t => TOWERS[t.kind].upgrades))];
 }
 
-function eligibleUpgrades() {
-  return selection.members(game.towers).filter(t => game.canUpgrade(t, chosen));
+function eligibleUpgrades(kind: TowerKind) {
+  return selection.members(game.towers).filter(t => game.canUpgrade(t,kind));
 }
 
-function actOnBlueprint(all = false) {
-  const eligible = eligibleUpgrades();
-  if (eligible.length) {
-    order({action:'upgrade',ids:(all ? eligible : eligible.slice(0,1)).map(t => t.id),tower:chosen},result => {
-      if (result.ok) chime('build'); else toast(result.text,true);
-      redraw();
-    });
-  } else if (armed) cancelPlacement();
-  else arm(chosen);
+function upgrade(kind: TowerKind, all = false) {
+  const eligible = eligibleUpgrades(kind);
+  if (!eligible.length) return false;
+  chosen = kind; armed = null;
+  const ids = all ? eligible.map(t => t.id) : [eligible[0].id];
+  order({action:'upgrade',ids,tower:kind},result => {
+    if (result.ok) chime('build'); else toast(result.text,true);
+    redraw();
+  });
+  return true;
 }
 
 function catalogButton(kind: TowerKind, upgrade: boolean) {
@@ -309,7 +296,7 @@ function catalogButton(kind: TowerKind, upgrade: boolean) {
   const label = name+', '+cost+' gold '+(upgrade ? 'upgrade' : 'blueprint, '+origin);
   const shortcut = !upgrade && quick>=0 && directKey ? key+' / '+directKey : key;
   return `<button class="blueprint ${game.gold<cost?'unaffordable':''}" id="card-${kind}" data-kind="${kind}"
-    aria-pressed="${kind===chosen && (armed!==null || upgrade)}" title="${label}${shortcut?' ('+shortcut+')':''}" aria-label="${label}">
+    ${upgrade ? '' : 'aria-pressed="'+(kind===armed)+'"'} title="${label}${shortcut?' ('+shortcut+')':''}${upgrade && selection.ids.length>1?' · Shift-click to upgrade all eligible towers':''}" aria-label="${label}">
     <img src="${asset(kind)}" alt=""><strong>${name}</strong>
     <span class="price">${icon('coins')}${upgrade?'+':''}${cost}</span>${key?`<kbd class="hotkey">${key}</kbd>`:''}</button>`;
 }
@@ -323,8 +310,7 @@ function refreshDetails() {
   const key = [game.race,chosen,armed,...members.map(t => t.id+'-'+t.kind+'-'+t.work),game.gold,game.phase,recharge,bloodlust,t?.bloodlustDisabled].join('/');
   if (key === detailKey) return;
   detailKey = key;
-  const eligible = eligibleUpgrades();
-  const upgrading = eligible.length > 0;
+  const upgrading = members.some(tower => game.canUpgrade(tower,chosen));
   const builderSelected = !t && !armed;
   const portrait = el<HTMLImageElement>('focus-portrait');
   const portraitId = t?.kind ?? armed ?? game.faction.portrait;
@@ -371,7 +357,7 @@ function refreshDetails() {
     renderedCatalog = markup;
     if (focusedCard) document.getElementById(focusedCard.id)?.focus({preventScroll: true});
   }
-  const inspected = t && !upgrading ? t.kind : chosen;
+  const inspected = t && !upgrading ? t.building : chosen;
   const tower = TOWERS[inspected];
   const attack = tower.attack;
   text('detail-title',builderSelected ? game.faction.builderName : tower.name);
@@ -393,16 +379,20 @@ function refreshDetails() {
   }
   const action = el<HTMLButtonElement>('build-action');
   const isWorking = t && t.work !== 'ready';
-  const actionText = upgrading ? `Upgrade · ${TOWERS[chosen].cost} gold` : armed ? 'Cancel placement' :
+  const actionText = armed ? 'Cancel placement' :
     isWorking ? workLabels[t.work] : t ? 'Place another' : 'Place tower';
   action.innerHTML = `${icon(armed?'x':'hammer')} <span>${actionText}</span>`;
-  action.hidden = builderSelected || game.ended;
-  action.disabled = game.ended || (!!isWorking && !upgrading) || (upgrading && game.gold < TOWERS[chosen].cost);
+  action.hidden = builderSelected || game.ended || upgrading;
+  action.disabled = game.ended || !!isWorking;
   const batch = el<HTMLButtonElement>('upgrade-all');
-  batch.hidden = game.ended || !upgrading || members.length < 2;
-  const total = eligible.length * TOWERS[chosen].cost;
-  batch.textContent = `Upgrade all ${eligible.length} to ${towerName(chosen)} · ${total} gold`;
-  batch.disabled = game.ended || game.gold < total;
+  batch.hidden = game.ended || !cards.length || members.length < 2;
+  if (!batch.hidden) {
+    const kind = cards.includes(chosen) ? chosen : cards[0];
+    const count = eligibleUpgrades(kind).length, total = count*TOWERS[kind].cost;
+    batch.dataset.kind = kind;
+    batch.textContent = `Upgrade all ${count} to ${towerName(kind)} · ${total} gold`;
+    batch.disabled = game.gold < total;
+  }
   const sell = el<HTMLButtonElement>('sell-action');
   sell.hidden = game.ended || !t;
   sell.disabled = game.ended;
@@ -485,7 +475,7 @@ function closeDialog() {
 type DialogAction = { label:string; fn:()=>void; secondary?:boolean };
 function showDialog(kicker: string, title: string, content: string, actions: DialogAction[]) {
   paused = !game.ended;
-  if (paused) audioMix?.silence();
+  if (paused) audio.silence();
   text('dialog-kicker',kicker); text('dialog-title',title);
   el('dialog-content').innerHTML = content;
   const footer = el('dialog-actions'); footer.replaceChildren();
@@ -563,7 +553,7 @@ function beginMatch(next: Match, atSpeed = 1, wasPaused = false) {
   setup.close(); matchStarted = true; remoteCombat.length = 0;
   el<HTMLDetailsElement>('team-hud').open = false;
   teamMarkup = '';
-  audioMix?.silence();
+  audio.silence();
   setForecast(false);
   setMapTools(false);
   game = next; selection.replace([]); chosen = game.faction.quick[0]; armed = null; cursor = null; lastNotice = game.noticeSerial;
@@ -601,7 +591,7 @@ function openMatchSetup() {
   text('setup-cancel',dialog.open ? 'Back' : game.ended ? 'View battlefield' : 'Keep playing');
   setupStart.querySelector('span')!.textContent = replacing ? 'Start new match' : 'Start match';
   if (!setupStart.disabled) text('setup-note',replacing ? 'Starting a new match replaces your current defense.' : preparationNote);
-  audioMix?.silence();
+  audio.silence();
   lobby.refresh();
   setup.showModal();
   setup.querySelector<HTMLElement>('.setup-scroll')!.scrollTop = 0;
@@ -625,8 +615,13 @@ setupForm.addEventListener('change',event => {
 setupForm.addEventListener('submit',e => {
   e.preventDefault();
   if (!setup.open || setupStart.disabled) return;
+  audio.wake();
   lobby.submit(team => beginTeam(team));
 });
+// A restored co-op tab can enter play without a Start or Ready gesture.
+function wakeMatchAudio() { if (matchStarted) audio.wake(); }
+window.addEventListener('click',wakeMatchAudio,true);
+window.addEventListener('keydown',wakeMatchAudio,true);
 
 function summon(kind: Companion) {
   const t = currentTower();
@@ -640,7 +635,9 @@ el('companion-buttons').addEventListener('click',e => {
 
 el('catalog').addEventListener('click', e => {
   const kind = (e.target as Element).closest<HTMLButtonElement>('button')?.dataset.kind as TowerKind | undefined;
-  if (kind) choose(kind);
+  if (!kind) return;
+  if (selection.ids.length) upgrade(kind,e.shiftKey);
+  else arm(kind);
 });
 button('build-menu',focusCatalog);
 button('match-results',showEnd);
@@ -667,8 +664,15 @@ document.addEventListener('pointerdown', event => {
   if (!event.target.closest('.wave-forecast') && el('forecast-toggle').getAttribute('aria-expanded') === 'true') setForecast(false);
   if (!event.target.closest('.map-panel') && mapToolsToggle.getAttribute('aria-expanded') === 'true') setMapTools(false);
 });
-button('build-action',() => actOnBlueprint());
-button('upgrade-all',() => actOnBlueprint(true));
+button('build-action',() => {
+  const tower = currentTower();
+  if (armed) cancelPlacement();
+  else if (tower?.work === 'ready') arm(tower.kind);
+});
+button('upgrade-all',() => {
+  const kind = el('upgrade-all').dataset.kind as TowerKind | undefined;
+  if (kind) upgrade(kind,true);
+});
 el('selected-group').addEventListener('click',e => {
   const kind = (e.target as Element).closest<HTMLButtonElement>('button')?.dataset.focus;
   const t = selection.members(game.towers).find(t => t.kind === kind && t.id !== selection.focus);
@@ -685,21 +689,6 @@ button('start-wave',startWave); button('guide-button',showGuide); button('pause-
 button('dialog-close',closeDialog);
 dialog.addEventListener('cancel',e => {e.preventDefault();closeDialog();});
 dialog.addEventListener('click',e => {if (e.target===dialog) closeDialog();});
-button('sound-button',async () => {
-  const revision = ++soundRevision;
-  sound = !sound;
-  showSoundState();
-  if (!sound) { audioMix?.silence(); return; }
-  try {
-    audioContext ??= new AudioContext({latencyHint:'interactive'});
-    audioMix ??= new CombatAudio(audioContext);
-    await Promise.all([audioMix.loadRecordings(),audioContext.state==='running' ? undefined : audioContext.resume()]);
-    if (revision===soundRevision && !document.hidden) chime('click');
-  } catch {
-    if (revision!==soundRevision) return;
-    sound = false; audioMix?.silence(); showSoundState(); toast('Could not enable sound. Click the speaker to retry.',true);
-  }
-});
 button('speed-button',() => { speed = speed===1?2:speed===2?4:1; redraw(); });
 button('select-builder',selectBuilder);
 button('builder-focus',() => { board?.focusBuilder(game); selectBuilder(); });
@@ -729,7 +718,7 @@ window.addEventListener('keydown',e => {
   else if (command) {
     e.preventDefault();
     if (catalogFocused) arm(command);
-    else { chosen = command; actOnBlueprint(); }
+    else upgrade(command);
   }
   else if (key === 'p') pause();
   else if (key === 'g') el('grid-button').click();
@@ -810,7 +799,7 @@ async function launch() {
       if (game.ended) endedAt ??= now;
       // Give the last impact and Archimonde's fall time to finish after the simulation stops.
       const visualTick = game.tick + (endedAt === undefined ? accumulator : (now-endedAt)/1000)*HZ;
-      if (sound && audioContext?.state==='running') audioMix?.combat(combat,visualTick,speed,soundPan);
+      audio.playback?.combat(combat,visualTick,speed,soundPan);
       view.render(game,selection.ids,visualTick,combat);
       if (game.ended && !lastEnd && !setup.open && !view.showingBossDeath) { lastEnd = true; armed = null; refreshPreview(); showEnd(); }
     });
@@ -818,8 +807,8 @@ async function launch() {
       lastFrame = performance.now(); accumulator = 0;
       if (document.hidden) room.saveTab(paused,speed);
       room.clock(paused || document.hidden,speed);
-      if (document.hidden) audioMix?.silence();
-      else if (sound && audioContext?.state==='suspended') void audioContext.resume().catch(() => {});
+      if (document.hidden) audio.silence();
+      else if (navigator.userActivation?.hasBeenActive) wakeMatchAudio();
     });
   } catch (err) {
     console.error(err);

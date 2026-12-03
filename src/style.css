@@ -29,7 +29,7 @@ h1, h2, h3, h4, p { margin: 0; }
 button, select { font: inherit; color: inherit; cursor: pointer; }
 button { padding: 0; border: 0; background: transparent; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: .62; }
-button:focus-visible, canvas:focus-visible, select:focus-visible, summary:focus-visible {
+button:focus-visible, canvas:focus-visible, select:focus-visible, summary:focus-visible, input[type=range]:focus-visible {
   outline: 2px solid #ffe2a0; outline-offset: -2px;
 }
 i.ph { line-height: 1; }
@@ -63,6 +63,18 @@ nav button, .map-tools button, .small-icon, #speed-button, .menu-toggle, .comman
 }
 nav button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 9px; min-height: 26px; white-space: nowrap; font-size: 12px; }
 nav i { font-size: 15px; color: #cacec4; }
+#audio-controls { display: inline-flex; position: relative; }
+#sound-button { border-radius: 2px 0 0 2px; }
+#audio-toggle { border-radius: 0 2px 2px 0; margin-left: -1px; gap: 4px; }
+#audio-toggle i { font-size: 11px; }
+#audio-toggle[aria-expanded=true] { color: var(--gold); border-color: #a29370; }
+#audio-panel {
+  position: absolute; top: calc(100% + 6px); left: 0; width: 196px; padding: 10px 13px 6px;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px 10px;
+  border: 1px solid #68757b; border-radius: 2px; background: #1b2933; box-shadow: var(--bevel), 0 4px 12px #07101780;
+}
+#volume-value { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
+#game-volume { grid-column: 1/-1; width: 100%; height: 28px; margin: 0; accent-color: var(--gold); cursor: pointer; }
 button:enabled:is(:hover, :focus-visible) { border-color: #c1ac80; color: #ffebc1; }
 nav button:hover, .map-tools button:hover, .small-icon:hover, .menu-toggle:hover, #speed-button:hover, .command-actions button:hover { background: linear-gradient(#475663, #2f3d47); }
 .phase-tag { position: relative; gap: 9px; color: #ece6d5; font-size: 13px; white-space: nowrap; }

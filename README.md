@@ -39,12 +39,12 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | --- | --- |
 | Choose a tower by number | **1–4**. Humans have Base, Arrow, Cannon, and Arcane. Orcs have Grunt, Headhunter, Barrelmaster, and Tauren |
 | Return to the builder’s tower list | **B** or **Build towers** on a selected tower. Press **B** followed by a tower’s direct-build letter to arm it |
-| Upgrade a selected tower | Click its upgrade card and **Upgrade**, or use the letter on the card |
+| Upgrade a selected tower | Click or tap an upgrade card to start it immediately for the displayed cost. The letter on the card does the same |
 | Place or repeat a blueprint | Click the ground, or hold **Shift** while clicking |
 | Place using the keyboard | Choose a blueprint, move it with **arrow keys**, then press **Enter** |
 | Select all visible owned towers of the clicked type | **Double-click** or **Ctrl-click**, with no selection limit |
 | Adjust the group | **Shift-click** a tower, or **left-drag** a selection box |
-| Upgrade or sell within a group | **Upgrade** affects one eligible tower. **Upgrade all** shows the count and full price. **Sell** affects the focused tower |
+| Upgrade or sell within a group | Click an upgrade card to upgrade one eligible tower. **Upgrade all** shows the count and total price. **Shift-click** an upgrade card to apply that upgrade to the whole eligible group. **Sell** affects the focused tower |
 | Order focus fire | Right-click an enemy with towers selected. Cold and Venom follow their own targeting rules |
 | Move the builder | Select the builder or its portrait, then right-click the ground. On a touchscreen, touch and hold the destination. Four green arrows mark the order on the ground |
 | Summon a companion | Select a finished Rexxar and click **Misha**, **Huffer**, or **Spirit Hawk**, or press **Z / X / C**. Each uses 50 mana and lasts 30 seconds |
@@ -53,7 +53,7 @@ The Orc Peon starts with the 8-gold Grunt. Headhunters cover air and ground for 
 | Rotate or tilt the camera | Matches open facing north, with Red at the top and Gray by the ship at the bottom of the map. **Shift + scroll** turns the view. **Alt + scroll** tilts it. The same controls are beside the minimap and in **Map controls** on touchscreens. **Fit lane in view** restores the north-up view |
 | Show the build grid or creep route | **G** or **R** |
 | Start a wave early | **Start wave** or **Space** during preparation |
-| Hear tower attacks, impacts, and enemy deaths | Click the **speaker** in the top bar. Click again to mute. |
+| Adjust game volume | Open **Audio** beside the speaker and move the slider. The first match starts at **70%**. Click the speaker to mute or restore your volume. This browser remembers your setting |
 | Pause and restart | **P** or **Pause** |
 | Inspect upcoming enemies | Click a portrait in the wave forecast. On compact screens, open the flag button beside **Start wave** |
 
@@ -84,7 +84,7 @@ Set **Settings → Pages → Source** to **GitHub Actions**. The [deployment wor
 
 ## Combat audio
 
-The speaker enables original ElevenLabs recordings for attacks, impacts, enemy deaths, and command feedback. The Guard Tower rotates three performances with a low wooden release and a fletching rush. The arrow lands at the target, with a separate contact for armor. The Cannon Tower has a hollow barrel report and a heavier ground burst where its shell lands. Chain lightning releases at the tower, sustains one electrical strike at the first target, and plays a smaller snap for each subsequent jump. [Classic animation sound events](https://www.hiveworkshop.com/data/static_assets/mpq/tft/ui/soundinfo/animsounds.slk) · [Blizzard’s Far Seer guide](https://classic.battle.net/war3/orc/units/farseer.shtml)
+Game volume applies to the original ElevenLabs recordings for attacks, impacts, enemy deaths, and command feedback. The Guard Tower rotates three performances with a low wooden release and a fletching rush. The arrow lands at the target, with a separate contact for armor. The Cannon Tower has a hollow barrel report and a heavier ground burst where its shell lands. Chain lightning releases at the tower, sustains one electrical strike at the first target, and plays a smaller snap for each subsequent jump. [Classic animation sound events](https://www.hiveworkshop.com/data/static_assets/mpq/tft/ui/soundinfo/animsounds.slk) · [Blizzard’s Far Seer guide](https://classic.battle.net/war3/orc/units/farseer.shtml)
 
 The Outland Chaos Grunt rotates three short axe chops cut from the bank’s swing, wood impact, and blade recordings. Grunts share a 230 ms gap between audible hits when several attack together.
 

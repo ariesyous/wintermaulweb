@@ -97,6 +97,7 @@ interface Voice {
 export class CombatAudio {
   private readonly master: GainNode;
   private readonly weaponsBus: GainNode;
+  private readonly output: GainNode;
   private readonly buffers = new Map<SoundId,AudioBuffer>();
   private loading?: Promise<void>;
   private readonly voices = new Set<Voice>();
@@ -105,7 +106,7 @@ export class CombatAudio {
   private readonly nextTake = new Map<CombatSound,number>();
   private bossDuckUntil = 0;
 
-  constructor(private context: BaseAudioContext) {
+  constructor(private context: BaseAudioContext, volumePercent: number) {
     this.master = context.createGain();
     this.master.gain.value = .79;
     this.weaponsBus = context.createGain();
@@ -113,7 +114,17 @@ export class CombatAudio {
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -9; limiter.knee.value = 5; limiter.ratio.value = 4;
     limiter.attack.value = .003; limiter.release.value = .12;
-    this.master.connect(limiter).connect(context.destination);
+    this.output = context.createGain();
+    this.output.gain.value = volumePercent / 100;
+    this.master.connect(limiter).connect(this.output).connect(context.destination);
+  }
+
+  setVolume(volumePercent: number) {
+    const gain = this.output.gain, now = this.context.currentTime;
+    const current = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(current,now);
+    gain.linearRampToValueAtTime(volumePercent/100,now+.015);
   }
 
   loadRecordings(): Promise<void> {

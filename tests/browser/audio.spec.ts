@@ -5,13 +5,19 @@ import { readFileSync } from 'node:fs';
 const recordingCount=Object.keys(JSON.parse(readFileSync(new URL('../../scripts/combat-prompts.json',import.meta.url),'utf8'))).length;
 
 declare global {
-  interface Window { soundAudit: { played: {id:string; when:number}[]; loaded: string[]; active: number } }
+  interface Window { soundAudit: { played: {id:string; when:number}[]; loaded: string[]; active: number; output?: AudioParam } }
 }
 
 async function trackPlayback(page: Page) {
   // Follow each shipped recording through the browser decoder to the source that actually plays.
   await page.addInitScript(() => {
     const audit: Window['soundAudit'] = window.soundAudit = {played:[],loaded:[],active:0};
+    AudioNode.prototype.connect = new Proxy(AudioNode.prototype.connect,{
+      apply(connect,node,args) {
+        if (node instanceof GainNode && args[0] === node.context.destination) audit.output = node.gain;
+        return Reflect.apply(connect,node,args);
+      },
+    });
     const rawIds = new WeakMap<ArrayBuffer,string>(), decodedIds = new WeakMap<AudioBuffer,string>();
     const read = Response.prototype.arrayBuffer;
     Response.prototype.arrayBuffer = async function () {
@@ -53,11 +59,56 @@ async function placeDefense(page: Page, towers: [string,number,number][]) {
   },towers);
 }
 
+test('Audio starts at 70%, changes the output to 50%, and remembers volume and mute',async ({page}) => {
+  await trackPlayback(page);
+  await startMatch(page);
+  const toggle = page.getByRole('button',{name:'Audio',exact:true});
+  const slider = page.getByRole('slider',{name:'Game volume'});
+  const gain = () => page.evaluate(() => window.soundAudit.output?.value);
+  await expect.poll(gain).toBeCloseTo(.70,3);
+  await page.locator('#card-base').click();
+  await toggle.click();
+  await expect(slider).toHaveValue('70');
+  const box = (await slider.boundingBox())!;
+  await slider.click({position:{x:box.width/2,y:box.height/2}});
+  await expect(slider).toHaveValue('50');
+  await expect(page.locator('#volume-value')).toHaveText('50%');
+  await expect.poll(gain).toBeCloseTo(.50,3);
+  await slider.press('ArrowRight');
+  await expect(slider).toHaveValue('51');
+  await slider.press('ArrowLeft');
+  await slider.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await expect(page.locator('#detail-label')).toHaveText('Placing blueprint');
+
+  await startMatch(page);
+  await expect.poll(gain).toBeCloseTo(.50,3);
+  await page.getByRole('button',{name:'Mute sound'}).click();
+  await expect.poll(gain).toBeCloseTo(0,3);
+  await startMatch(page);
+  await expect(page.getByRole('button',{name:'Enable sound'})).toHaveAttribute('aria-pressed','false');
+  expect(await gain()).toBeUndefined();
+  await page.getByRole('button',{name:'Enable sound'}).click();
+  await expect.poll(gain).toBeCloseTo(.50,3);
+
+  await page.setViewportSize({width:320,height:700});
+  await toggle.click();
+  await expect(slider).toHaveAttribute('aria-valuetext','50%');
+  await expect(slider).toBeInViewport({ratio:1});
+  await slider.press('End');
+  await expect.poll(gain).toBeCloseTo(1,3);
+  await slider.press('Home');
+  await expect.poll(gain).toBeCloseTo(0,3);
+  await page.getByRole('button',{name:'Enable sound'}).click();
+  await expect(slider).toHaveValue('100');
+});
+
 test('the speaker enables distinct live combat cues, and pause and mute cut off active sounds', async ({page}) => {
   const errors: string[] = [];
   page.on('pageerror',e=>errors.push(e.message));
   await trackPlayback(page);
   await startMatch(page);
+  await page.getByRole('button',{name:'Mute sound'}).click();
   await expect(page.getByRole('button',{name:'Enable sound'})).toHaveAttribute('aria-pressed','false');
   await placeDefense(page,[['arrow',-4,12],['cannon',3,12],['lightning',0,14]]);
   await expect(page.locator('#gold')).toHaveText('110');
@@ -91,7 +142,6 @@ test('a group of Chaos Grunts rotates axe chops with room between swings', async
   await placeDefense(page,[['outland-grunt',1,15],['outland-grunt',-1,15],['outland-grunt',1,13],['outland-grunt',-1,13]]);
   await expect(page.locator('#gold')).toHaveText('118');
   await expect(page.locator('#detail-label')).toHaveText('Selected tower',{timeout:25_000});
-  await page.getByRole('button',{name:'Enable sound'}).click();
   await expect.poll(()=>page.evaluate(()=>window.soundAudit.loaded.length)).toBe(recordingCount);
   await page.locator('#speed-button').click();
   await page.getByRole('button',{name:'Start wave',exact:true}).click();

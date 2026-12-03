@@ -107,7 +107,7 @@ for (const race of ['critters','gnoll','aviaries','outland','dwarves','goblins',
       await page.keyboard.press(base.hotkey.toLowerCase());
       await page.keyboard.press('Enter');
       await expect(card).toHaveAccessibleName(upgraded.name+', '+upgraded.cost+' gold upgrade',{timeout:12_000});
-      await page.keyboard.press(upgraded.hotkey.toLowerCase());
+      await card.click();
       await expect(page.locator('#detail-title')).toHaveText(upgraded.name);
       await expect(page.locator('#toast')).toHaveText('You need more gold for this upgrade.');
       await expect(page.locator('#gold')).toHaveText('100');
